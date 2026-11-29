@@ -53,6 +53,14 @@ Apple's MetalFX temporal upscaler.
 with `scripts/sign_pe.py`: NVIDIA's loader, part of the game, loads only a
 signed core DLL.
 
+`dxmt-default-cb-suballoc.patch` implements upstream DXMT issue #204: for
+non-output `D3D11_USAGE_DEFAULT` constant buffers, the `DynamicBuffer` rename
+allocator clears `GpuManaged` and enables `SuballocateFromOnePage` (plus
+`CpuWriteCombined` when untraced), so repeated `UpdateSubresource` calls carve
+slices from a shared page via direct `memcpy` instead of allocating a new
+`GpuManaged` Metal buffer per rename. Set `DXMT_DEFAULT_CB_SUBALLOC=0` to
+disable for A/B comparisons.
+
 ## Wine
 
 These apply to the `sources/wine` subtree of the

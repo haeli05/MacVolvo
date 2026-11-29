@@ -1,0 +1,52 @@
+diff --git a/src/d3d11/d3d11_buffer.cpp b/src/d3d11/d3d11_buffer.cpp
+index c354db3..0a35c53 100644
+--- a/src/d3d11/d3d11_buffer.cpp
++++ b/src/d3d11/d3d11_buffer.cpp
+@@ -16,6 +16,7 @@
+  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+  */
+ 
++#include <cstdlib>
+ #include "com/com_pointer.hpp"
+ #include "d3d11_device.hpp"
+ #include "dxmt_buffer.hpp"
+@@ -25,6 +26,15 @@
+ 
+ namespace dxmt {
+ 
++static bool
++defaultConstantBufferSuballocEnabled() {
++  static const bool enabled = [] {
++    const char *v = std::getenv("DXMT_DEFAULT_CB_SUBALLOC");
++    return !(v && v[0] == '0' && v[1] == '\0');
++  }();
++  return enabled;
++}
++
+ struct BufferViewInfo {
+   BufferViewKey viewKey;
+   uint32_t viewElementOffset;
+@@ -114,7 +124,22 @@ public:
+     structured = pDesc->MiscFlags & D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+     allow_raw_view = pDesc->MiscFlags & D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
+     if (!(desc.BindFlags & kD3D11OutputBindFlags)) {
+-      dynamic_ = new DynamicBuffer(buffer_.ptr(), flags);
++      auto dynamic_flags = flags;
++      if (defaultConstantBufferSuballocEnabled() &&
++          pDesc->Usage == D3D11_USAGE_DEFAULT &&
++          (pDesc->BindFlags & D3D11_BIND_CONSTANT_BUFFER)) {
++        // DXMT issue #204: suballocate small DEFAULT constant-buffer renames from
++        // a shared page (matching DYNAMIC buffers) instead of creating a new
++        // GpuManaged Metal buffer on every UpdateSubresource.
++        dynamic_flags.clr(BufferAllocationFlag::GpuManaged);
++        if (!m_parent->IsTraced())
++          dynamic_flags.set(BufferAllocationFlag::CpuWriteCombined);
++        dynamic_flags.set(BufferAllocationFlag::SuballocateFromOnePage);
++#ifdef __i386__
++        dynamic_flags.set(BufferAllocationFlag::CpuPlaced);
++#endif
++      }
++      dynamic_ = new DynamicBuffer(buffer_.ptr(), dynamic_flags);
+     }
+   }
+ 

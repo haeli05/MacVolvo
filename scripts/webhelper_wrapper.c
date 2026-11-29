@@ -23,17 +23,20 @@ static const WCHAR extra[] = L" --in-process-gpu";
 int wmain(void)
 {
     WCHAR path[MAX_PATH], more[1024] = L"", *slash, *cmd, *args = GetCommandLineW();
-    STARTUPINFOW si = {sizeof(si)};
+    STARTUPINFOW si = {.cb = sizeof(si)};
     PROCESS_INFORMATION pi;
     DWORD code = 1;
     BOOL quoted = FALSE;
     size_t len;
 
-    if (!GetModuleFileNameW(NULL, path, MAX_PATH)) return 1;
+    static const WCHAR real_exe[] = L"steamwebhelper_real.exe";
+    DWORD exe_len = GetModuleFileNameW(NULL, path, MAX_PATH);
+    if (!exe_len || exe_len >= MAX_PATH) return 1;
     if (!(slash = wcsrchr(path, L'\\'))) return 1;
     /* Never run in the real helper's place: that would start itself without end. */
-    if (!_wcsicmp(slash + 1, L"steamwebhelper_real.exe")) return 1;
-    wcscpy(slash + 1, L"steamwebhelper_real.exe");
+    if (!_wcsicmp(slash + 1, real_exe)) return 1;
+    if ((size_t)(slash + 1 - path) + (sizeof(real_exe) / sizeof(real_exe[0])) > MAX_PATH) return 1;
+    wcscpy(slash + 1, real_exe);
 
     /* Skip our own program name (quoted or not) in the command line. */
     for (; *args && (quoted || (*args != L' ' && *args != L'\t')); args++)
@@ -47,13 +50,31 @@ int wmain(void)
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit = {0};
     HANDLE job = CreateJobObjectW(NULL, NULL);
     limit.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    if (!job || !SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limit, sizeof(limit))) return 1;
-    if (!CreateProcessW(path, cmd, NULL, NULL, TRUE, CREATE_SUSPENDED, NULL, NULL, &si, &pi)) return 1;
-    if (!AssignProcessToJobObject(job, pi.hProcess)) { TerminateProcess(pi.hProcess, 1); return 1; }
+    if (!job || !SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limit, sizeof(limit))) {
+        if (job) CloseHandle(job);
+        HeapFree(GetProcessHeap(), 0, cmd);
+        return 1;
+    }
+    if (!CreateProcessW(path, cmd, NULL, NULL, TRUE, CREATE_SUSPENDED, NULL, NULL, &si, &pi)) {
+        CloseHandle(job);
+        HeapFree(GetProcessHeap(), 0, cmd);
+        return 1;
+    }
+    HeapFree(GetProcessHeap(), 0, cmd);
+    if (!AssignProcessToJobObject(job, pi.hProcess)) {
+        TerminateProcess(pi.hProcess, 1);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        CloseHandle(job);
+        return 1;
+    }
     ResumeThread(pi.hThread);
+    CloseHandle(pi.hThread);
     MVDisplayWatcher watcher=mvStartDisplayWatcher();
     WaitForSingleObject(pi.hProcess, INFINITE);
     mvStopDisplayWatcher(watcher);
     GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hProcess);
+    CloseHandle(job);
     return code;
 }

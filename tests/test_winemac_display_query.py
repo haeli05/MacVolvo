@@ -137,6 +137,26 @@ int main(void) { @autoreleasepool {
                 result = subprocess.check_output([str(binary)], text=True, timeout=5).strip()
                 self.assertEqual(result, "1 0" if control else "0 1")
 
+    def test_fullscreen_and_sizing_queries_never_preempt_display_lock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            driver = folder / "dlls/winemac.drv"
+            shutil.copytree(BASE, driver)
+            for patch in ("wine-v1-canvas.patch", "wine-mouselook.patch", "wine-winemac-activation.patch"):
+                subprocess.run(["patch", "-N", "-F0", "-p1", "-i", str(ROOT / "patches" / patch)],
+                               cwd=folder, check=True, capture_output=True)
+            window_m = (driver / "cocoa_window.m").read_text()
+            v1_m = (driver / "cocoa_v1.m").read_text()
+            fs_method = block(window_m, "- (NSSize) window:(NSWindow*)window willUseFullScreenContentSize:(NSSize)proposedSize")
+            std_method = block(window_m, "- (NSRect) windowWillUseStandardFrame:(NSWindow*)window defaultFrame:(NSRect)proposedFrame")
+            resize_method = block(window_m, "- (NSSize) windowWillResize:(NSWindow*)sender toSize:(NSSize)frameSize")
+            focus_fn = block(v1_m, "void macdrv_v1_canvas_focus(WineWindow *window, BOOL focused)")
+            self.assertIn("macdrv_v1_canvas_requested(self)", fs_method)
+            self.assertIn("flags:WineQueryNoPreemptWait", fs_method)
+            self.assertIn("flags:WineQueryNoPreemptWait", std_method)
+            self.assertIn("flags:WineQueryNoPreemptWait", resize_method)
+            self.assertIn("requestTransition(window, state)", focus_fn)
+
 
 if __name__ == "__main__":
     unittest.main()

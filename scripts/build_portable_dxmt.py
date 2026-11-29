@@ -60,6 +60,12 @@ def build(work,tools,jobs,signing=SIGNING):
     check=subprocess.run(['git','apply','--check',str(metalfx)],cwd=source,capture_output=True)
     if check.returncode==0:run('git','apply',metalfx,cwd=source)
     else:run('git','apply','--reverse','--check',metalfx,cwd=source)
+    # DXMT issue #204: suballocate small DEFAULT constant-buffer renames from a shared page.
+    cb_suballoc=ROOT/'patches/dxmt-default-cb-suballoc.patch'
+    if hashlib.sha256(cb_suballoc.read_bytes()).hexdigest()!='6eaac267f0c96cf2b3c2ca157c8cff12fc31464b96b83ab6b8cf0d0c044ab3a9':raise ValueError('DEFAULT CB suballoc patch changed')
+    check=subprocess.run(['git','apply','--check',str(cb_suballoc)],cwd=source,capture_output=True)
+    if check.returncode==0:run('git','apply',cb_suballoc,cwd=source)
+    else:run('git','apply','--reverse','--check',cb_suballoc,cwd=source)
     wrapper=source/'portable_metal.py'
     shutil.copy2(ROOT/'scripts/portable_metal.py',wrapper);wrapper.chmod(0o755)
     env=os.environ.copy();env.pop('DESTDIR',None)

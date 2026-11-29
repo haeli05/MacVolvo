@@ -1,0 +1,138 @@
+--- a/dlls/winecoreaudio.drv/coreaudio.c
++++ b/dlls/winecoreaudio.drv/coreaudio.c
+@@ -48,6 +48,7 @@
+ #include <AudioToolbox/AudioConverter.h>
+ #include <AudioUnit/AudioUnit.h>
+ #include <os/lock.h>
++#include <dispatch/dispatch.h>
+ 
+ #undef LoadResource
+ #undef CompareString
+@@ -91,7 +92,8 @@
+     AUDCLNT_SHAREMODE share;
+     HANDLE event;
+ 
+-    BOOL playing, please_quit;
++    BOOL playing, please_quit, wake_pending;
++    dispatch_semaphore_t render_wake;
+     REFERENCE_TIME period;
+     UINT32 period_frames;
+     UINT32 bufsize_frames, resamp_bufsize_frames;
+@@ -107,6 +109,16 @@
+ static const REFERENCE_TIME def_period = 100000;
+ static const REFERENCE_TIME min_period = 50000;
+ 
++static BOOL legacy_audio_timing(void)
++{
++    static int legacy = -1;
++    if (legacy < 0) {
++        const char *v = getenv("WINECOREAUDIO_LEGACY_TIMING");
++        legacy = (v && v[0] == '1' && v[1] == '\0') ? 1 : 0;
++    }
++    return legacy > 0;
++}
++
+ static ULONG_PTR zero_bits = 0;
+ 
+ static NTSTATUS unix_not_implemented(void *args)
+@@ -397,6 +409,7 @@
+ {
+     struct coreaudio_stream *stream = user;
+     UINT32 to_copy_bytes, to_copy_frames, chunk_bytes, lcl_offs_bytes;
++    BOOL should_wake = FALSE;
+ 
+     os_unfair_lock_lock(&stream->lock);
+ 
+@@ -416,6 +429,11 @@
+         stream->lcl_offs_frames += to_copy_frames;
+         stream->lcl_offs_frames %= stream->bufsize_frames;
+         stream->held_frames -= to_copy_frames;
++        if (stream->render_wake && !stream->wake_pending &&
++            (stream->bufsize_frames - stream->held_frames) >= stream->period_frames) {
++            stream->wake_pending = TRUE;
++            should_wake = TRUE;
++        }
+     }else
+         to_copy_bytes = to_copy_frames = 0;
+ 
+@@ -423,6 +441,9 @@
+         silence_buffer(stream, ((BYTE *)data->mBuffers[0].mData) + to_copy_bytes, nframes - to_copy_frames);
+ 
+     os_unfair_lock_unlock(&stream->lock);
++
++    if (should_wake)
++        dispatch_semaphore_signal(stream->render_wake);
+ 
+     return noErr;
+ }
+@@ -753,6 +774,24 @@
+     if(params->share == AUDCLNT_SHAREMODE_EXCLUSIVE)
+         stream->bufsize_frames -= stream->bufsize_frames % stream->period_frames;
+ 
++    if(stream->flow == eRender && !legacy_audio_timing()){
++        if(params->share == AUDCLNT_SHAREMODE_SHARED){
++            UInt32 io_frames = 0, prop_size = sizeof(io_frames);
++            AudioObjectPropertyAddress io_addr = {
++                kAudioDevicePropertyBufferFrameSize,
++                kAudioDevicePropertyScopeOutput,
++                kAudioObjectPropertyElementMain
++            };
++            if(AudioObjectGetPropertyData(stream->dev_id, &io_addr, 0, NULL, &prop_size, &io_frames) != noErr ||
++               io_frames < 64 || io_frames > 4096)
++                io_frames = 512;
++            UINT32 min_frames = max(io_frames, stream->period_frames) * 3;
++            if(stream->bufsize_frames < min_frames)
++                stream->bufsize_frames = min_frames;
++        }
++        stream->render_wake = dispatch_semaphore_create(0);
++    }
++
+     if(!(stream->unit = get_audiounit(stream->flow, stream->dev_id))){
+         params->result = AUDCLNT_E_DEVICE_INVALIDATED;
+         goto end;
+@@ -827,6 +866,7 @@
+     if(FAILED(params->result)){
+         if(stream->converter) AudioConverterDispose(stream->converter);
+         if(stream->unit) AudioComponentInstanceDispose(stream->unit);
++        if(stream->render_wake) dispatch_release(stream->render_wake);
+         free(stream->fmt);
+         free(stream);
+     } else {
+@@ -845,6 +885,8 @@
+ 
+     if(params->timer_thread){
+         stream->please_quit = TRUE;
++        if(stream->render_wake)
++            dispatch_semaphore_signal(stream->render_wake);
+         NtWaitForSingleObject(params->timer_thread, FALSE, NULL);
+         NtClose(params->timer_thread);
+     }
+@@ -855,6 +897,7 @@
+     }
+ 
+     if(stream->converter) AudioConverterDispose(stream->converter);
++    if(stream->render_wake) dispatch_release(stream->render_wake);
+     free(stream->resamp_buffer);
+     free(stream->wrap_buffer);
+     free(stream->cap_buffer);
+@@ -1449,6 +1492,20 @@
+     LARGE_INTEGER delay, next, last;
+     int adjust;
+ 
++    if(stream->flow == eRender && stream->render_wake){
++        int64_t timeout_ns = (int64_t)stream->period * 100;
++        if(timeout_ns < 1000000) timeout_ns = 1000000;
++        while(!stream->please_quit){
++            NtSetEvent(stream->event, NULL);
++            dispatch_semaphore_wait(stream->render_wake,
++                                    dispatch_time(DISPATCH_TIME_NOW, timeout_ns));
++            os_unfair_lock_lock(&stream->lock);
++            stream->wake_pending = FALSE;
++            os_unfair_lock_unlock(&stream->lock);
++        }
++        return STATUS_SUCCESS;
++    }
++
+     delay.QuadPart = -stream->period;
+     NtQueryPerformanceCounter(&last, NULL);
+     next.QuadPart = last.QuadPart + stream->period;

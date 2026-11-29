@@ -90,8 +90,10 @@ final class SetupService {
                     if data.isEmpty { break }
                     pending.append(data)
                     if pending.count > 65536 { oversized=true; p.terminate(); break }
-                    while let end=pending.firstIndex(of:10) {
-                        let line=pending[..<end]; pending.removeSubrange(...end)
+                    var offset=pending.startIndex
+                    while let end=pending[offset...].firstIndex(of:10) {
+                        let line=pending[offset..<end]
+                        offset=pending.index(after:end)
                         if let value=(try? JSONSerialization.jsonObject(with:Data(line))) as? [String:Any] {
                             // Graphics progress reaches the caller as it arrives but isn't kept: a
                             // long preparation would push the launch's own events out of the last 256.
@@ -101,6 +103,10 @@ final class SetupService {
                             }
                             Task { @MainActor in event(value) }
                         }
+                    }
+                    if offset > pending.startIndex {
+                        if offset == pending.endIndex { pending.removeAll(keepingCapacity:true) }
+                        else { pending.removeSubrange(..<offset) }
                     }
                 }
                 p.waitUntilExit()

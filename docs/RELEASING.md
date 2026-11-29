@@ -1,15 +1,14 @@
 # Publishing MacVolvo
 
 The source branch, intro page and draft release can be reviewed independently
-of the final signed installer. App version: 1.1; build: 9.
-Runtime: macvolvo-1.0-signed.1.
-This reuses v1.0's qualified signed runtime without rebuilding or changing it.
+of the final signed installer. App version: 1.2; build: 10.
+Runtime: macvolvo-1.2-signed.1.
 
 ## Current release candidate
 
-The app and `runtime/release/MacVolvo-1.1.dmg` are Developer ID signed,
-Apple notarized, stapled and Gatekeeper-verified. The v1.0 and GPTK4 evaluation
-installers are retained. See [SIGNING.md](SIGNING.md) for the
+The app and `runtime/release/MacVolvo-1.2.dmg` are Developer ID signed,
+Apple notarized, stapled and Gatekeeper-verified. The v1.0, v1.1 and GPTK4
+evaluation installers are retained. See [SIGNING.md](SIGNING.md) for the
 commands, submission IDs and installer checksum.
 
 Runtime source identities and patches are in `SOURCES.json`. Before public

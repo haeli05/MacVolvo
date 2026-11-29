@@ -234,7 +234,18 @@ index 6e1afe0..d1e7ad8 100644
      }
      record(window, entering ? "enter_fullscreen" : "exit_fullscreen");
  }
-@@ -425,6 +445,25 @@ void macdrv_v1_canvas_focus(WineWindow *window, BOOL focused) {
+@@ -420,11 +440,36 @@ static void record(WineWindow *window, const char *event) {
++static void requestTransition(WineWindow *window, OWCanvas *state);
++
+ void macdrv_v1_canvas_focus(WineWindow *window, BOOL focused) {
+     OWCanvas *state = canvas(window);
+     if (!state) return;
+     if (focused) macdrv_v1_canvas_layout(window);
++    /* If DXMT requested fullscreen before the window was visible/key, AppKit
++     * can ignore toggleFullScreen:. Retry once the window becomes key. */
++    if (focused && state->requested && !state->active && !state->transitioning)
++        requestTransition(window, state);
+     overlayFocus(window, state, focused);
      record(window, focused ? "focus_gained" : "focus_lost");
  }
  
@@ -549,7 +560,27 @@ diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
      }
  
      - (void) updateForCursorClipping
-@@ -3078,6 +3147,7 @@
+@@ -3010,13 +3079,17 @@
+     - (NSSize) window:(NSWindow*)window willUseFullScreenContentSize:(NSSize)proposedSize
+     {
+         macdrv_query* query;
+         NSSize size;
+-        if (macdrv_v1_canvas_active(self)) return proposedSize;
++        /* AppKit may call willUseFullScreenContentSize: before windowWillEnterFullScreen:
++         * marks the canvas active. Skip the query once fullscreen is requested, and keep
++         * QUERY_MIN_MAX_INFO non-preempting so it cannot re-enter win32u's display_lock
++         * via sync_window_min_max_info -> NtUserGetWinMonitorDpi during ChangeDisplaySettings. */
++        if (macdrv_v1_canvas_active(self) || macdrv_v1_canvas_requested(self)) return proposedSize;
+ 
+         query = macdrv_create_query();
+         query->type = QUERY_MIN_MAX_INFO;
+         query->window = (macdrv_window)[self retain];
+-        [self.queue query:query timeout:0.5];
++        [self.queue query:query timeout:0.5 flags:WineQueryNoPreemptWait];
+         macdrv_release_query(query);
+ 
+         size = [self contentMaxSize];
+@@ -3078,6 +3154,7 @@
  
          [self windowDidResize:notification];
          [self checkWineDisplayLink];
@@ -557,7 +588,7 @@ diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
      }
  
      - (void) windowDidEndLiveResize:(NSNotification *)notification
-@@ -3096,6 +3166,8 @@
+@@ -3096,6 +3173,8 @@
          enteredFullScreenTime = [[NSProcessInfo processInfo] systemUptime];
          macdrv_v1_canvas_layout(self);
          macdrv_v1_canvas_settled(self);
@@ -566,7 +597,28 @@ diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
          if (pendingOrderOut)
              [self doOrderOut];
      }
-@@ -3631,7 +3703,11 @@
+@@ -3280,7 +3359,8 @@
+             query->resize_size.from_left = resizingFromLeft;
+             query->resize_size.from_top = resizingFromTop;
+ 
+-            if ([self.queue query:query timeout:0.1])
++            /* Defer WM_SIZING queries past OnMainThread waits to avoid display_lock re-entry. */
++            if ([self.queue query:query timeout:0.1 flags:WineQueryNoPreemptWait])
+             {
+                 rect = NSRectFromCGRect(cgrect_mac_from_win(query->resize_size.rect));
+                 rect = [self frameRectForContentRect:rect];
+@@ -3324,7 +3404,9 @@
+         query = macdrv_create_query();
+         query->type = QUERY_MIN_MAX_INFO;
+         query->window = (macdrv_window)[self retain];
+-        [self.queue query:query timeout:0.5];
++        /* sync_window_min_max_info reads monitor DPI under win32u's non-recursive display_lock;
++         * never preempt an active OnMainThread wait. */
++        [self.queue query:query timeout:0.5 flags:WineQueryNoPreemptWait];
+         macdrv_release_query(query);
+ 
+         currentContentRect = [self contentRectForFrameRect:[self frame]];
+@@ -3631,7 +3713,11 @@
      WineWindow* window = (WineWindow*)w;
  
      OnMainThread(^{

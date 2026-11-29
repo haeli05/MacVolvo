@@ -48,65 +48,85 @@ static NSArray *sessionProcesses(void);
 static void mvInvalidSteamConfig(void) {
     @throw [NSException exceptionWithName:@"SteamConfigError" reason:@"invalid_steam_launch_options" userInfo:nil];
 }
-static NSDictionary *mvVDFToken(NSString *text, NSUInteger *cursor) {
-    while(*cursor<text.length) {
-        unichar c=[text characterAtIndex:*cursor];
-        if([[NSCharacterSet whitespaceAndNewlineCharacterSet] characterIsMember:c] || c==0xfeff) {(*cursor)++;continue;}
-        if(c=='/' && *cursor+1<text.length && [text characterAtIndex:*cursor+1]=='/') {
-            while(*cursor<text.length && [text characterAtIndex:*cursor]!='\n')(*cursor)++;
+static inline BOOL mvVDFIsSpace(unichar c) {
+    return c==' ' || c=='\t' || c=='\r' || c=='\n' || c=='\v' || c=='\f' || c==0xfeff;
+}
+static NSDictionary *mvVDFToken(NSString *text, CFStringInlineBuffer *buf, NSUInteger len, NSUInteger *cursor) {
+    while(*cursor<len) {
+        unichar c=CFStringGetCharacterFromInlineBuffer(buf,(CFIndex)*cursor);
+        if(mvVDFIsSpace(c)) {(*cursor)++;continue;}
+        if(c=='/' && *cursor+1<len && CFStringGetCharacterFromInlineBuffer(buf,(CFIndex)(*cursor+1))=='/') {
+            *cursor+=2;
+            while(*cursor<len && CFStringGetCharacterFromInlineBuffer(buf,(CFIndex)*cursor)!='\n')(*cursor)++;
             continue;
         }
         break;
     }
-    if(*cursor==text.length)return nil;
-    NSUInteger start=*cursor;unichar c=[text characterAtIndex:(*cursor)++];
+    if(*cursor==len)return nil;
+    NSUInteger start=*cursor;unichar c=CFStringGetCharacterFromInlineBuffer(buf,(CFIndex)(*cursor)++);
     if(c=='{' || c=='}')return @{@"kind":c=='{'?@"open":@"close",@"range":[NSValue valueWithRange:NSMakeRange(start,1)]};
-    NSMutableString *word=[NSMutableString string];
+    NSString *word=nil;
     if(c=='"') {
-        BOOL closed=NO;
-        while(*cursor<text.length) {
-            c=[text characterAtIndex:(*cursor)++];
-            if(c=='"') {closed=YES;break;}
+        NSUInteger contentStart=*cursor;NSMutableString *escaped=nil;BOOL closed=NO;
+        while(*cursor<len) {
+            c=CFStringGetCharacterFromInlineBuffer(buf,(CFIndex)(*cursor)++);
+            if(c=='"') {
+                closed=YES;
+                if(escaped) {
+                    NSUInteger runLen=(*cursor-1)-contentStart;
+                    if(runLen)[escaped appendString:[text substringWithRange:NSMakeRange(contentStart,runLen)]];
+                    word=escaped;
+                } else {
+                    word=[text substringWithRange:NSMakeRange(contentStart,(*cursor-1)-contentStart)];
+                }
+                break;
+            }
             if(c=='\\') {
-                if(*cursor==text.length)mvInvalidSteamConfig();
-                unichar next=[text characterAtIndex:(*cursor)++];
+                if(*cursor==len)mvInvalidSteamConfig();
+                if(!escaped)escaped=[NSMutableString string];
+                NSUInteger runLen=(*cursor-1)-contentStart;
+                if(runLen)[escaped appendString:[text substringWithRange:NSMakeRange(contentStart,runLen)]];
+                unichar next=CFStringGetCharacterFromInlineBuffer(buf,(CFIndex)(*cursor)++);
                 if(next=='n')c='\n';else if(next=='r')c='\r';else if(next=='t')c='\t';
                 else if(next=='"' || next=='\\')c=next;
-                else {[word appendString:@"\\"];c=next;}
+                else {[escaped appendString:@"\\"];c=next;}
+                [escaped appendFormat:@"%C",c];
+                contentStart=*cursor;
             }
-            [word appendFormat:@"%C",c];
         }
         if(!closed)mvInvalidSteamConfig();
     } else {
-        [word appendFormat:@"%C",c];
-        while(*cursor<text.length) {
-            c=[text characterAtIndex:*cursor];
-            if(c=='{' || c=='}' || [[NSCharacterSet whitespaceAndNewlineCharacterSet] characterIsMember:c])break;
-            [word appendFormat:@"%C",c];(*cursor)++;
+        while(*cursor<len) {
+            c=CFStringGetCharacterFromInlineBuffer(buf,(CFIndex)*cursor);
+            if(c=='{' || c=='}' || mvVDFIsSpace(c))break;
+            (*cursor)++;
         }
+        word=[text substringWithRange:NSMakeRange(start,*cursor-start)];
     }
     return @{@"kind":@"word",@"word":word,@"range":[NSValue valueWithRange:NSMakeRange(start,*cursor-start)]};
 }
-static NSDictionary *mvVDFObject(NSString *text, NSUInteger *cursor, NSUInteger depth, NSUInteger *budget) {
+static NSDictionary *mvVDFObject(NSString *text, CFStringInlineBuffer *buf, NSUInteger len, NSUInteger *cursor, NSUInteger depth, NSUInteger *budget) {
     if(depth>32)mvInvalidSteamConfig();
     NSMutableArray *children=[NSMutableArray array];
     while(YES) {
-        NSDictionary *key=mvVDFToken(text,cursor);
-        if(!key) {if(depth)mvInvalidSteamConfig();return @{@"children":children,@"close":@(text.length)};}
+        NSDictionary *key=mvVDFToken(text,buf,len,cursor);
+        if(!key) {if(depth)mvInvalidSteamConfig();return @{@"children":children,@"close":@(len)};}
         if([key[@"kind"] isEqual:@"close"]) {
             if(!depth)mvInvalidSteamConfig();return @{@"children":children,@"close":@([key[@"range"] rangeValue].location)};
         }
         if(![key[@"kind"] isEqual:@"word"] || !(*budget)--)mvInvalidSteamConfig();
-        NSDictionary *value=mvVDFToken(text,cursor);
+        NSDictionary *value=mvVDFToken(text,buf,len,cursor);
         NSMutableDictionary *node=[@{@"key":key[@"word"],@"keyRange":key[@"range"]} mutableCopy];
-        if([value[@"kind"] isEqual:@"open"]) [node addEntriesFromDictionary:mvVDFObject(text,cursor,depth+1,budget)];
+        if([value[@"kind"] isEqual:@"open"]) [node addEntriesFromDictionary:mvVDFObject(text,buf,len,cursor,depth+1,budget)];
         else if([value[@"kind"] isEqual:@"word"]) {node[@"value"]=value[@"word"];node[@"valueRange"]=value[@"range"];}
         else mvInvalidSteamConfig();
         [children addObject:node];
     }
 }
 static NSDictionary *mvVDFParse(NSString *text) {
-    NSUInteger cursor=0,budget=100000;return mvVDFObject(text,&cursor,0,&budget);
+    NSUInteger cursor=0,budget=100000,len=text.length;
+    CFStringInlineBuffer buf;CFStringInitInlineBuffer((__bridge CFStringRef)text,&buf,CFRangeMake(0,(CFIndex)len));
+    return mvVDFObject(text,&buf,len,&cursor,0,&budget);
 }
 static NSDictionary *mvVDFChild(NSDictionary *parent, NSString *key) {
     if(!parent[@"children"])mvInvalidSteamConfig();
@@ -211,11 +231,24 @@ static NSDictionary *steamLaunchDefaults(NSDictionary *gameOptions) {
 static NSString *mvUpdatedSteamVDF(NSString *text, NSDictionary *defaults) {
     if(!defaults.count)return text;
     NSArray *appsPath=@[@"UserLocalConfigStore",@"Software",@"Valve",@"Steam",@"apps"];
-    text=mvVDFEnsureObject(text,appsPath);
+    NSDictionary *tree=mvVDFParse(text);
+    NSDictionary *appsNode=mvVDFPath(tree,appsPath);
+    if(!appsNode) {
+        text=mvVDFEnsureObject(text,appsPath);
+        tree=mvVDFParse(text);
+        appsNode=mvVDFPath(tree,appsPath);
+    } else if(!appsNode[@"children"]) mvInvalidSteamConfig();
     for(NSUInteger i=0;i<mvGameCount;i++) {
         const MVGame *game=&mvGames[i];NSString *required=defaults[game->key];if(!required)continue;
-        NSArray *appPath=[appsPath arrayByAddingObject:game->appID];text=mvVDFEnsureObject(text,appPath);
-        NSDictionary *app=mvVDFPath(mvVDFParse(text),appPath),*option=mvVDFChild(app,@"LaunchOptions");
+        NSArray *appPath=[appsPath arrayByAddingObject:game->appID];
+        NSDictionary *app=mvVDFChild(appsNode,game->appID);
+        if(!app) {
+            text=mvVDFEnsureObject(text,appPath);
+            tree=mvVDFParse(text);
+            appsNode=mvVDFPath(tree,appsPath);
+            app=mvVDFChild(appsNode,game->appID);
+        } else if(!app[@"children"]) mvInvalidSteamConfig();
+        NSDictionary *option=mvVDFChild(app,@"LaunchOptions");
         if(option && !option[@"value"])mvInvalidSteamConfig();
         NSString *before=option[@"value"]?:@"",*after=mvMergedSteamArguments(before,required,[game->key isEqual:@"cs2"]);
         if([before isEqual:after])continue;
@@ -224,6 +257,7 @@ static NSString *mvUpdatedSteamVDF(NSString *text, NSDictionary *defaults) {
             NSString *newline=[text containsString:@"\r\n"]?@"\r\n":@"\n";
             text=mvVDFInsert(text,app,[NSString stringWithFormat:@"%@\t\"LaunchOptions\"\t\t%@%@",mvVDFIndent(text,app),mvVDFQuote(after),newline]);
         }
+        if(i+1<mvGameCount) {tree=mvVDFParse(text);appsNode=mvVDFPath(tree,appsPath);}
     }
     return text;
 }
@@ -296,7 +330,24 @@ static NSString *gameList(NSString *separator) {
     return [names componentsJoinedByString:separator];
 }
 
+static NSDictionary *userRegistryValues(NSString *key); // portable_network.h
+static BOOL registryValueMatches(NSString *key, NSString *name, NSString *type, NSString *data) {
+    if(![key hasPrefix:@"HKCU\\"])return NO;
+    NSDictionary *values=userRegistryValues([key substringFromIndex:5]);
+    NSString *current=values[name];
+    if(!current)return NO;
+    if([type isEqual:@"REG_DWORD"]) {
+        char *end=NULL;unsigned long expected=strtoul(data.UTF8String,&end,0);
+        if(!end || *end)return NO;
+        NSString *formatted=[NSString stringWithFormat:@"dword:%08lx",expected & 0xffffffffUL];
+        return [current caseInsensitiveCompare:formatted]==NSOrderedSame;
+    }
+    if([type isEqual:@"REG_SZ"])
+        return [current isEqual:[NSString stringWithFormat:@"\"%@\"",data]];
+    return NO;
+}
 static BOOL registryValue(NSString *engine, NSString *key, NSString *name, NSString *type, NSString *data, NSString *log) {
+    if(registryValueMatches(key,name,type,data))return YES;
     return !waitTask(task(join(engine,@"bin/wine"),@[@"reg.exe",@"add",key,@"/v",name,@"/t",type,@"/d",data,@"/f"],wineEnv(engine),log),60);
 }
 

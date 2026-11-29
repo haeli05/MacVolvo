@@ -37,7 +37,7 @@
      - (void) noteKey:(uint16_t)keyCode pressed:(BOOL)pressed;
 --- a/dlls/winemac.drv/cocoa_app.m
 +++ b/dlls/winemac.drv/cocoa_app.m
-@@ -24,8 +24,162 @@
+@@ -24,8 +24,169 @@
  #import "cocoa_window.h"
  #import "cocoa_v1.h"
  #import "cocoa_icon_utils.h"
@@ -110,6 +110,7 @@
 +{
 +    int x = raw_pending_x, y = raw_pending_y;  /* truncation keeps the remainder */
 +    unsigned long long now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
++    WineWindow* window = nil;
 +
 +    raw_flush_armed = FALSE;
 +    if (!x && !y) return;
@@ -117,13 +118,20 @@
 +    os_unfair_lock_lock(&mouselook_lock);
 +    if (raw_window)
 +    {
-+        macdrv_event* event = macdrv_create_event(MOUSE_MOVED_RELATIVE, raw_window);
++        window = [raw_window retain];
++        mouselook_move_position(x, y);
++    }
++    os_unfair_lock_unlock(&mouselook_lock);
++
++    if (window)
++    {
++        macdrv_event* event = macdrv_create_event(MOUSE_MOVED_RELATIVE, window);
 +        event->mouse_moved.x = x;
 +        event->mouse_moved.y = y;
 +        event->mouse_moved.time_ms = [[WineApplicationController sharedController] ticksForEventTime:now / 1e9];
-+        [raw_window.queue postEvent:event];
++        [window.queue postEvent:event];
 +        macdrv_release_event(event);
-+        mouselook_move_position(x, y);
++        [window release];
 +        raw_pending_x -= x;
 +        raw_pending_y -= y;
 +        raw_last_post = now;
@@ -131,7 +139,6 @@
 +    }
 +    else
 +        raw_pending_x = raw_pending_y = 0;
-+    os_unfair_lock_unlock(&mouselook_lock);
 +}
 +
 +/* A GCMouse report.  Delivers at most once per raw_interval; motion in
@@ -292,7 +299,7 @@
  
          return TRUE;
      }
-@@ -1424,6 +1609,463 @@
+@@ -1424,6 +1609,465 @@
      - (BOOL) clippingCursor
      {
          return clipCursorHandler.clippingCursor;
@@ -402,6 +409,8 @@
 +        __atomic_store_n(&mouselook_on, 1, __ATOMIC_RELEASE);
 +        os_unfair_lock_unlock(&mouselook_lock);
 +        [self updateRawInput];
++        if (raw_queue)
++            dispatch_async(raw_queue, ^{ raw_pending_x = raw_pending_y = 0; });
 +        cocoa_stats.mouselook_enters++;
 +    }
 +
@@ -574,10 +583,10 @@
 +        if (!mouseClass || !connected || !disconnected)
 +            return;
 +
-+        // At most 1,000 deliveries a second by default: each one costs the
-+        // client thread a Wine server call, and gaming mice report up to
-+        // 8,000 times a second.
-+        raw_interval = interval && *interval ? strtoull(interval, NULL, 10) * 1000 : 1000000;
++        // At most 2,000 deliveries a second by default: avoids timer jitter on
++        // 1,000 Hz USB mice and halves coalescing lag on 2–8 kHz mice while
++        // WineEventQueue still coalesces unread relative moves between frames.
++        raw_interval = interval && *interval ? strtoull(interval, NULL, 10) * 1000 : 500000;
 +
 +        attributes = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0);
 +        attributes = dispatch_queue_attr_make_with_autorelease_frequency(attributes, DISPATCH_AUTORELEASE_FREQUENCY_WORK_ITEM);

@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Run MacVolvo portable regression tests
+        run: |
+          python3 -m unittest \
+            tests/test_steam_launch_options.py \
+            tests/test_steam_window_fix.py \
+            tests/test_macvolvo_session.py \
+            tests/test_macvolvo_lifecycle.py \
+            tests/test_macvolvo_running_actions.py
+
+      - name: Typecheck Swift launcher sources
+        run: |
+          swiftc -typecheck -parse-as-library app/Sources/*.swift

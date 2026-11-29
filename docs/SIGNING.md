@@ -2,22 +2,21 @@
 
 ## Current signing status
 
-Version **1.1 build 9** is Developer ID signed with team `QZTVN6KK9H`.
-Apple accepted the app and unpacked runtime, and then the DMG, on October 17,
-2026. Both are stapled and Gatekeeper accepts them as `Notarized Developer ID`.
-The app also passes the updater's notarization, team, identifier and version
-checks. The signed runtime archive is unchanged from v1.0.
+Version **1.2 build 10** is Developer ID signed with team `QZTVN6KK9H`.
+Apple accepted the app and unpacked `macvolvo-1.2-signed.1` runtime, and then the
+DMG, on November 29, 2026. Both are stapled and Gatekeeper accepts them as
+`Notarized Developer ID`. The app passes the updater's notarization, team,
+identifier and version checks. The signed runtime archive includes the updated
+`winemac.so`, `winecoreaudio.so`, and DXMT `d3d11.dll`.
 
-- App submission: `1079ef6e-21b2-49dc-a7ac-258aed40791b`.
-- DMG submission: `14efd357-6e2e-464a-b6d9-da10b56a2ffb`.
-- App: `runtime/build/v1.1-signed/MacVolvo.app`.
-- Installer: `runtime/release/MacVolvo-1.1.dmg` (242,766,908 bytes).
-- SHA-256: `81f3c800db6f28a88db285ec77286f89447fb95b06797db533fd8be6c196cf3b`.
+- App submission: `497fc6ec-adc9-4f32-9f5f-3f2f5c2dd36d`.
+- DMG submission: `c6c0760e-58d1-422f-87d1-2702ef365a54`.
+- App: `runtime/build/v1.2-signed-final/MacVolvo.app`.
+- Installer: `runtime/release/MacVolvo-1.2.dmg` (242,799,282 bytes).
+- SHA-256: `6c486ca2c24dfd68b9e37a5b0c9e6a159241b2be5159b93bf2b9550172e2ef8d`.
 
-Validation includes 137 portable tests, Swift launch-readiness/update checks
-and ten synthetic DXMT display-change checkpoints. Deadlock's reported UI
-misalignment remains unresolved; see [v1.1 release notes](releases/v1.1.md).
-The original v1.0 and GPTK4 evaluation installers are retained.
+See [v1.2 release notes](releases/v1.2.md) for the full changelog and validation limits.
+The earlier v1.0, v1.1 and GPTK4 evaluation installers are retained.
 
 ## MacVolvo 1.0 signing record
 

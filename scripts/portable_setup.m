@@ -12,9 +12,11 @@
 #include <archive.h>
 #include <archive_entry.h>
 #include <sys/file.h>
+#include <sys/mman.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
+#include <libproc.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <math.h>
@@ -87,11 +89,31 @@ static NSString *hashFile(NSString *path) {
     struct stat st;
     if (fstat(fd, &st) || !S_ISREG(st.st_mode)) { close(fd); fail(@"file_not_regular"); }
     CC_SHA256_CTX context; CC_SHA256_Init(&context);
-    unsigned char buffer[1024*128], digest[CC_SHA256_DIGEST_LENGTH]; ssize_t count;
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+    if (st.st_size > 0 && st.st_size <= (256LL << 20)) {
+        void *mapped = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+        if (mapped != MAP_FAILED) {
+            madvise(mapped, (size_t)st.st_size, MADV_SEQUENTIAL);
+            const unsigned char *ptr = (const unsigned char *)mapped;
+            size_t remaining = (size_t)st.st_size;
+            while (remaining > 0) {
+                CC_LONG chunk = remaining > (64U << 20) ? (64U << 20) : (CC_LONG)remaining;
+                CC_SHA256_Update(&context, ptr, chunk);
+                ptr += chunk; remaining -= chunk;
+            }
+            munmap(mapped, (size_t)st.st_size);
+            close(fd);
+            CC_SHA256_Final(digest, &context);
+            NSMutableString *result = [NSMutableString stringWithCapacity:CC_SHA256_DIGEST_LENGTH * 2];
+            for (unsigned int i = 0; i < sizeof(digest); i++) [result appendFormat:@"%02x", digest[i]];
+            return result;
+        }
+    }
+    unsigned char buffer[1024*128]; ssize_t count = 0;
     while ((count = read(fd, buffer, sizeof(buffer))) > 0) CC_SHA256_Update(&context, buffer, (CC_LONG)count);
     close(fd); if (count < 0) fail(@"file_read_failed");
     CC_SHA256_Final(digest, &context);
-    NSMutableString *result = [NSMutableString string];
+    NSMutableString *result = [NSMutableString stringWithCapacity:CC_SHA256_DIGEST_LENGTH * 2];
     for (unsigned int i=0; i<sizeof(digest); i++) [result appendFormat:@"%02x", digest[i]];
     return result;
 }
@@ -205,12 +227,25 @@ static NSTask *task(NSString *executable, NSArray *args, NSDictionary *env, NSSt
 // tick, if any, runs while the task does and once after it exits.
 static int waitTaskTicking(NSTask *p, double seconds, void (^tick)(void)) {
     childPID=p.processIdentifier;
+    dispatch_semaphore_t done=dispatch_semaphore_create(0);
+    p.terminationHandler=^(NSTask *finished) {(void)finished;dispatch_semaphore_signal(done);};
     NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:seconds];
-    while(p.running && deadline.timeIntervalSinceNow>0 && !cancelRequested) {[NSThread sleepForTimeInterval:0.05];if(tick)tick();}
+    while(p.running && !cancelRequested) {
+        NSTimeInterval remaining=deadline.timeIntervalSinceNow;
+        if(remaining<=0)break;
+        NSTimeInterval slice=remaining<0.05 ? remaining : 0.05;
+        if(dispatch_semaphore_wait(done,dispatch_time(DISPATCH_TIME_NOW,(int64_t)(slice*NSEC_PER_SEC)))==0)break;
+        if(tick)tick();
+    }
     if(p.running) {
         kill(p.processIdentifier,SIGTERM);
         NSDate *grace=[NSDate dateWithTimeIntervalSinceNow:2];
-        while(p.running && grace.timeIntervalSinceNow>0) [NSThread sleepForTimeInterval:0.05];
+        while(p.running) {
+            NSTimeInterval remaining=grace.timeIntervalSinceNow;
+            if(remaining<=0)break;
+            NSTimeInterval slice=remaining<0.05 ? remaining : 0.05;
+            if(dispatch_semaphore_wait(done,dispatch_time(DISPATCH_TIME_NOW,(int64_t)(slice*NSEC_PER_SEC)))==0)break;
+        }
         if(p.running)kill(p.processIdentifier,SIGKILL);
         [p waitUntilExit];childPID=0;if(cancelRequested)fail(@"cancelled");return 124;
     }
@@ -230,6 +265,7 @@ static NSString *helperPath(NSString *name) {
     return join([NSProcessInfo.processInfo.arguments[0] stringByDeletingLastPathComponent],name);
 }
 #include "portable_steam.h"
+#define MV_NATIVE_SESSION_PROBE 1
 #include "portable_session.h"
 #include "portable_preferences.h"
 #include "portable_retina.h"
@@ -364,15 +400,30 @@ static void verifyRuntime(NSString *engine, NSString *version) {
 #else
     if(manifest[@"graphics_backend"] && ![manifest[@"graphics_backend"] isEqual:@"dxmt"])fail(@"runtime_identity_mismatch");
 #endif
-    for(NSString *name in files) {
-        if(cancelRequested)fail(@"cancelled");
-        if(!safePath(name))fail(@"unsafe_manifest_path");
-        NSDictionary *spec=files[name];NSString *p=join(engine,name);struct stat st;
-        if(lstat(p.fileSystemRepresentation,&st))fail(@"runtime_file_missing");
-        if(spec[@"symlink"]) {
-            if(!S_ISLNK(st.st_mode) || ![[fm destinationOfSymbolicLinkAtPath:p error:nil] isEqual:spec[@"symlink"]])fail(@"runtime_link_mismatch");
-        } else if(!S_ISREG(st.st_mode) || ![hashFile(p) isEqual:spec[@"sha256"]])fail(@"runtime_file_hash_mismatch");
-    }
+    NSArray *names=files.allKeys;
+    __block NSString *firstError=nil;
+    NSLock *errorLock=[NSLock new];
+    dispatch_apply(names.count,dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^(size_t idx) {
+        @autoreleasepool {
+            if(cancelRequested) {
+                [errorLock lock];if(!firstError)firstError=@"cancelled";[errorLock unlock];return;
+            }
+            [errorLock lock];BOOL alreadyFailed=(firstError!=nil);[errorLock unlock];
+            if(alreadyFailed)return;
+            @try {
+                NSString *name=names[idx];
+                if(!safePath(name))fail(@"unsafe_manifest_path");
+                NSDictionary *spec=files[name];NSString *p=join(engine,name);struct stat st;
+                if(lstat(p.fileSystemRepresentation,&st))fail(@"runtime_file_missing");
+                if(spec[@"symlink"]) {
+                    if(!S_ISLNK(st.st_mode) || ![[fm destinationOfSymbolicLinkAtPath:p error:nil] isEqual:spec[@"symlink"]])fail(@"runtime_link_mismatch");
+                } else if(!S_ISREG(st.st_mode) || ![hashFile(p) isEqual:spec[@"sha256"]])fail(@"runtime_file_hash_mismatch");
+            } @catch(NSException *ex) {
+                [errorLock lock];if(!firstError)firstError=ex.reason ?: @"runtime_file_hash_mismatch";[errorLock unlock];
+            }
+        }
+    });
+    if(firstError)fail(firstError);
     NSDirectoryEnumerator *enumerator=[fm enumeratorAtPath:engine];NSString *name;
     while((name=[enumerator nextObject])) {
         struct stat st;if(lstat(join(engine,name).fileSystemRepresentation,&st))fail(@"runtime_file_missing");
@@ -478,6 +529,7 @@ static void closeClient(NSString *gameRunning);
 static void endSession(NSString *engine) {
     int code=waitTask(task(join(engine,@"bin/wineserver"),@[@"-k"],wineEnv(engine),@"session-end.log"),15);
     if(code!=0 && code!=1)fail(@"client_close_failed");
+    if(code==1)return; // No wineserver was running; skip redundant wineserver -w spawn.
     if(waitTask(task(join(engine,@"bin/wineserver"),@[@"-w"],wineEnv(engine),@"session-end-wait.log"),15))fail(@"client_close_failed");
 }
 /* Apple's Metal Performance HUD (Settings, launch --metal-hud 1) reaches the game through
@@ -490,6 +542,14 @@ static NSMutableDictionary *clientEnvironment(NSMutableDictionary *env, BOOL hud
     if(!gameMode)[env removeObjectForKey:@"WINE_GAME_MODE"];
     if(hud)[env addEntriesFromDictionary:@{@"MTL_HUD_ENABLED":@"1",@"MTL_HUD_DISABLE_MENU_BAR":@"1",
         @"MTL_HUD_ELEMENTS":@"device,rosetta,layersize,memory,gamemode,fps,gputime,frameinterval,frameintervalgraph,shaders"}];
+    return env;
+}
+static NSMutableDictionary *gameCacheEnvironment(NSMutableDictionary *env, const MVGame *game) {
+#ifndef MACVOLVO_GPTK4
+    if(game)env[@"DXMT_PIPELINE_CACHE_NAMESPACE"]=[NSString stringWithFormat:@"macvolvo-%@-v1",game->key];
+#else
+    (void)game;
+#endif
     return env;
 }
 /* Steam can be running silently in the tray, with its window owned by CEF rather
@@ -573,7 +633,7 @@ static void launchClient(BOOL diagnostic, NSString *play, NSString *fullscreen, 
             // This second Steam is only an IPC request to the existing client.
             // Reap it before another launch can enqueue one; if it hangs, end
             // only this task, leaving Steam, its downloads and the game alone.
-            int code=waitTask(task(join(engine,@"bin/wine"),client,clientEnvironment(wineEnv(engine),hud,gameMode),[NSString stringWithFormat:@"steam-play-%@.log",NSUUID.UUID.UUIDString]),15);
+            int code=waitTask(task(join(engine,@"bin/wine"),client,gameCacheEnvironment(clientEnvironment(wineEnv(engine),hud,gameMode),game),[NSString stringWithFormat:@"steam-play-%@.log",NSUUID.UUID.UUIDString]),15);
             if(code)fail(@"steam_launch_request_failed");
             event(@"game_launch_requested",@{@"game":game->key});
         } else openSteamWindow(engine,existing,hud,gameMode);
@@ -589,7 +649,7 @@ static void launchClient(BOOL diagnostic, NSString *play, NSString *fullscreen, 
     NSMutableDictionary *session=state();
     if(displays)session[@"session_displays"]=displays;
     session[@"session_hud"]=@(hud);session[@"session_game_mode"]=@(gameMode);writeJSON(session,join(root,@"state.json"));
-    NSDictionary *env=clientEnvironment(diagnostic?diagnosticEnvironment(engine):wineEnv(engine),hud,gameMode);
+    NSDictionary *env=gameCacheEnvironment(clientEnvironment(diagnostic?diagnosticEnvironment(engine):wineEnv(engine),hud,gameMode),game);
     NSTask *p=task(join(engine,@"bin/wine"),client,env,[NSString stringWithFormat:@"steam-%@.log",NSUUID.UUID.UUIDString]);
     saveStage(@"battlenet_started");event(@"battlenet_open",@{@"pid":@(p.processIdentifier)});
     if(game)event(@"game_launch_requested",@{@"game":game->key});

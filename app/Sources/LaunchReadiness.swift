@@ -31,7 +31,7 @@ enum LaunchReadiness {
     }
     @MainActor static func wait(
         launchEvents: [[String:Any]] = [],
-        timeout: Duration = .seconds(90), interval: Duration = .seconds(1),
+        timeout: Duration = .seconds(90), interval: Duration = .milliseconds(250),
         stopped: () -> Bool,
         session: () async throws -> [[String:Any]],
         windows: () async -> [[String:Any]] = visibleWindows

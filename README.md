@@ -5,7 +5,7 @@
 A free, open-source Mac launcher built on [Recall](https://github.com/AsherJN/recall).
 Install Steam, choose your game, and play through Wine and DXMT.
 
-## [⬇ MacVolvo v1.1 · DXMT](https://github.com/haeli05/MacVolvo/releases/download/v1.1/MacVolvo-1.1.dmg) · [⬇ MacVolvo GPTK4](https://github.com/haeli05/MacVolvo/releases/download/v1.0-gptk4-eval.1/MacVolvo-GPTK4-1.0.dmg)
+## [⬇ MacVolvo v1.2 · DXMT](https://github.com/haeli05/MacVolvo/releases/download/v1.2/MacVolvo-1.2.dmg) · [⬇ MacVolvo GPTK4](https://github.com/haeli05/MacVolvo/releases/download/v1.0-gptk4-eval.1/MacVolvo-GPTK4-1.0.dmg)
 
 Both downloads are Developer ID signed, Apple notarized and stapled.
 
@@ -18,9 +18,10 @@ See the [GPTK4 release notes](docs/releases/v1.0-gptk4-eval.1.md).
 [Downloads & releases](https://github.com/haeli05/MacVolvo/releases) ·
 [Report a bug](https://github.com/haeli05/MacVolvo/issues)
 
-> **v1.1.** Includes Steam window restoration, browser recovery and Wine session
-> cleanup. Known launch, audio, performance and Deadlock UI issues remain.
-> Read the [release notes](docs/releases/v1.1.md) before downloading.
+> **v1.2.** Fixes remaining Deadlock fullscreen launch black-screen deadlocks in
+> `winemac.drv` and speeds up launcher startup, Steam VDF syncing, and runtime
+> verification. Known audio, combat performance and Deadlock UI issues remain.
+> Read the [release notes](docs/releases/v1.2.md) before downloading.
 
 ## What it does
 
@@ -84,7 +85,7 @@ an account you're prepared to take that risk with.
   resolution that fits your display before trying the in-game settings again.
 - **Steam store/profile flicker:** pages may flicker while loading.
 
-See [v1.1 release notes](docs/releases/v1.1.md) for the current validation limits.
+See [v1.2 release notes](docs/releases/v1.2.md) for the current validation limits.
 
 ## Building from source
 

@@ -6,36 +6,52 @@
 // The values of one key in user.reg, each as written there ("hex:..." for binary data,
 // continuation lines joined). Nil when the file can't be read; a missing key has none.
 // Key names compare without regard to case, as Windows compares them.
+// Parsed sections are cached by (path, inode, size, mtime) so repeated launch checks
+// (proxy, scaling, GPU web views) read and scan user.reg at most once.
 static NSDictionary *userRegistryValues(NSString *key) {
     NSString *path=join(root,@"environment/user.reg");struct stat st;
     if(lstat(path.fileSystemRepresentation,&st) || !S_ISREG(st.st_mode) || st.st_size>(8<<20))return nil;
-    NSString *text=[NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
-    if(!text)return nil;
-    NSString *header=[[NSString stringWithFormat:@"[%@]",[key stringByReplacingOccurrencesOfString:@"\\" withString:@"\\\\"]] lowercaseString];
-    NSMutableDictionary *values=[NSMutableDictionary dictionary];
-    BOOL inside=NO;NSString *name=nil;NSMutableString *continued=nil;
-    for(NSString *raw in [text componentsSeparatedByString:@"\n"]) {
-        NSString *line=[raw stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-        if(continued) {
-            BOOL more=[line hasSuffix:@"\\"];
-            [continued appendString:more ? [line substringToIndex:line.length-1] : line];
-            if(!more) {values[name]=continued;continued=nil;}
-            continue;
+    static NSString *cachedPath;
+    static ino_t cachedIno;
+    static off_t cachedSize;
+    static struct timespec cachedMtime;
+    static NSMutableDictionary<NSString *, NSMutableDictionary *> *cachedSections;
+    if(!cachedSections || ![cachedPath isEqual:path] || cachedIno!=st.st_ino || cachedSize!=st.st_size ||
+       cachedMtime.tv_sec!=st.st_mtimespec.tv_sec || cachedMtime.tv_nsec!=st.st_mtimespec.tv_nsec) {
+        NSString *text=[NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+        if(!text)return nil;
+        NSMutableDictionary<NSString *, NSMutableDictionary *> *sections=[NSMutableDictionary dictionary];
+        NSMutableDictionary *current=nil;NSString *name=nil;NSMutableString *continued=nil;
+        for(NSString *raw in [text componentsSeparatedByString:@"\n"]) {
+            NSString *line=[raw stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+            if(continued) {
+                BOOL more=[line hasSuffix:@"\\"];
+                [continued appendString:more ? [line substringToIndex:line.length-1] : line];
+                if(!more) {if(current && name)current[name]=continued;continued=nil;}
+                continue;
+            }
+            if([line hasPrefix:@"["]) {
+                NSRange close=[line rangeOfString:@"]"];
+                if(close.location!=NSNotFound) {
+                    NSString *header=[[line substringToIndex:close.location+1] lowercaseString];
+                    current=sections[header];
+                    if(!current) {current=[NSMutableDictionary dictionary];sections[header]=current;}
+                } else current=nil;
+                continue;
+            }
+            if(!current || line.length<4 || ![line hasPrefix:@"\""])continue;
+            NSRange end=[line rangeOfString:@"\"=" options:0 range:NSMakeRange(1,line.length-1)];
+            if(end.location==NSNotFound)continue;
+            name=[line substringWithRange:NSMakeRange(1,end.location-1)];
+            NSString *data=[line substringFromIndex:end.location+2];
+            if([data hasSuffix:@"\\"])continued=[[data substringToIndex:data.length-1] mutableCopy];
+            else current[name]=data;
         }
-        if([line hasPrefix:@"["]) {
-            NSString *lower=line.lowercaseString;
-            inside=[lower hasPrefix:header] && (lower.length==header.length || [lower characterAtIndex:header.length]==' ');
-            continue;
-        }
-        if(!inside || line.length<4 || ![line hasPrefix:@"\""])continue;
-        NSRange end=[line rangeOfString:@"\"=" options:0 range:NSMakeRange(1,line.length-1)];
-        if(end.location==NSNotFound)continue;
-        name=[line substringWithRange:NSMakeRange(1,end.location-1)];
-        NSString *data=[line substringFromIndex:end.location+2];
-        if([data hasSuffix:@"\\"])continued=[[data substringToIndex:data.length-1] mutableCopy];
-        else values[name]=data;
+        cachedPath=path;cachedIno=st.st_ino;cachedSize=st.st_size;cachedMtime=st.st_mtimespec;
+        cachedSections=sections;
     }
-    return values;
+    NSString *header=[[NSString stringWithFormat:@"[%@]",[key stringByReplacingOccurrencesOfString:@"\\" withString:@"\\\\"]] lowercaseString];
+    return cachedSections[header] ?: @{};
 }
 // REG_BINARY data as user.reg writes it ("hex:46,00,..."); nil for anything else.
 static NSData *registryBinary(NSString *value) {
