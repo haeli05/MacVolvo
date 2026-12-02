@@ -174,14 +174,20 @@ patches above:
 from CoreAudio's real-time render (`ca_render_cb`) and capture (`ca_capture_cb`)
 callbacks, raises `unix_timer_loop` to `QOS_CLASS_USER_INTERACTIVE` so shader
 compiler threads cannot starve audio or voice-chat wakeups during gunfights,
-scales shared output/input ring buffers to `4×` the hardware I/O quantum
-(adjusted for 88.2/96 kHz DACs), moves `silence_buffer` `memset` outside
-`os_unfair_lock`, allocates capture `cap_buffer`/`wrap_buffer` before
-`AudioOutputUnitStart` (fixing a startup race/divide-by-zero), sizes
-`cap_bufsize_frames >= max(1024, resamp_period) * 6` (fixing silent 20 ms
-WASAPI microphone capture deadlocks), lowers `capture_resample` threshold to
-`1×` period when hardware and stream sample rates match, and fixes capture
-ring overflow wraparound (`WINECOREAUDIO_LEGACY_TIMING=1` restores upstream).
+adds low-water catch-up wakeups in `unix_release_render_buffer`
+(`held_frames < bufsize_frames / 2` and `(bufsize - held) >= period`) to
+eliminate 512-vs-480-frame CoreAudio/WASAPI drift without wakeup storms, scales
+shared output/input ring buffers to `4×` the hardware I/O quantum, moves
+`silence_buffer` `memset` outside `os_unfair_lock`, allocates capture
+`cap_buffer`/`wrap_buffer` before `AudioOutputUnitStart` (fixing a startup
+race/divide-by-zero), sizes `cap_bufsize_frames >= max(1024, resamp_period) * 6`
+(fixing silent 20 ms WASAPI microphone capture deadlocks), lowers
+`capture_resample` threshold to `1×` period when hardware and stream sample
+rates match, fixes capture ring overflow wraparound, adds a transparent
+`IEEE_FLOAT` soft-knee peak limiter (bit-exact below `0.85`, capped at `±0.95`
+for inter-sample peak headroom, opt-out via `WINECOREAUDIO_NO_LIMITER=1`), and
+adds 32-frame underrun de-click fade-out/fade-in ramps to prevent low-frequency
+bass cracking (`WINECOREAUDIO_LEGACY_TIMING=1` restores upstream).
 
 Menus, Battle.net and every other program keep the standard behavior.
 

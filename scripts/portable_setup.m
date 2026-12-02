@@ -550,8 +550,8 @@ static NSString *gameCacheNamespace(const MVGame *game) {
 static NSMutableDictionary *gameCacheEnvironment(NSMutableDictionary *env, const MVGame *game) {
 #ifndef MACVOLVO_GPTK4
     if(game) env[@"DXMT_PIPELINE_CACHE_NAMESPACE"]=gameCacheNamespace(game);
-    // Shipped winemetal.so clamps to StateCapacity (256 in v1.2, 1024 with combat patch).
-    env[@"DXMT_PIPELINE_CACHE_PREWARM_LIMIT"]=@"512";
+    // Shipped winemetal.so clamps to StateCapacity (2048 in v1.3.1).
+    env[@"DXMT_PIPELINE_CACHE_PREWARM_LIMIT"]=@"1536";
 #else
     (void)game;
 #endif

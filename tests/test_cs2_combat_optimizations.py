@@ -21,7 +21,7 @@ class CS2CombatOptimizations(unittest.TestCase):
             "DXMT_SUBALLOC_SLAB_BYTES",
             "SuballocateFromLargePage",
             "store_prepared_variant",
-            "StateCapacity = 1024",
+            "StateCapacity = 2048",
         ):
             self.assertIn(token, text)
         self.assertIn("dxmt-cs2-combat-optimizations.patch", (ROOT / "patches/README.md").read_text())
@@ -229,7 +229,7 @@ int main(int argc, const char **argv) { @autoreleasepool {
             self.assertTrue(res["legacy_merged"])
             self.assertTrue(res["deadlock_untouched"])
             self.assertEqual(res["namespace"], "macvolvo-cs2-v1")
-            self.assertEqual(res["prewarm_limit"], "512")
+            self.assertEqual(res["prewarm_limit"], "1536")
             self.assertEqual(res["events"][0]["stage"], "pipeline_cache_consolidated")
 
 

@@ -5,7 +5,7 @@
 A free, open-source Mac launcher built on [Recall](https://github.com/AsherJN/recall).
 Install Steam, choose your game, and play through Wine and DXMT.
 
-## [⬇ MacVolvo v1.3 · DXMT](https://github.com/haeli05/MacVolvo/releases/download/v1.3/MacVolvo-1.3.dmg) · [⬇ MacVolvo GPTK4](https://github.com/haeli05/MacVolvo/releases/download/v1.0-gptk4-eval.1/MacVolvo-GPTK4-1.0.dmg)
+## [⬇ MacVolvo v1.3.1 · DXMT](https://github.com/haeli05/MacVolvo/releases/download/v1.3.1/MacVolvo-1.3.1.dmg) · [⬇ MacVolvo GPTK4](https://github.com/haeli05/MacVolvo/releases/download/v1.0-gptk4-eval.1/MacVolvo-GPTK4-1.0.dmg)
 
 Both downloads are Developer ID signed, Apple notarized and stapled.
 
@@ -19,10 +19,11 @@ See the [GPTK4 release notes](docs/releases/v1.0-gptk4-eval.1.md).
 [Report a bug](https://github.com/haeli05/MacVolvo/issues) ·
 [Sponsor on GitHub](https://github.com/sponsors/haeli05)
 
-> **v1.3.** Major CS2 gunfight and Deadlock teamfight DXMT/Metal engine optimizations,
-> CoreAudio flickering and voice chat microphone capture fixes, Deadlock UI click-target
-> alignment and 4:3/720p modes, reboot-persistent shader caches, and zero background polling.
-> Read the [release notes](docs/releases/v1.3.md) before downloading.
+> **v1.3.1.** Fixes Deadlock audio cracking and static (low-water audio wakeups, a soft-knee
+> peak limiter and underrun de-click ramps in `winecoreaudio.so`) and Deadlock lag spikes
+> (no forced present pacing, a 2,048-entry prewarmed pipeline cache and 256 KB buffer slabs),
+> building on all v1.3 CS2/Deadlock DXMT, voice chat, Deadlock display, and shader cache optimizations.
+> Read the [release notes](docs/releases/v1.3.1.md) before downloading.
 >
 > **Support MacVolvo:** [GitHub Sponsors](https://github.com/sponsors/haeli05) · ETH / EVM tokens: `0xF9E02474ae3A1615Aa64B4Ce6B1e9fdA0196358e`
 

@@ -69,7 +69,7 @@ def build(work,tools,jobs,signing=SIGNING):
     # CS2 combat optimizations: CPU-spike pacing backoff, single-parse shader IR + CS prepare +
     # in-memory AIR handover, 16/64 KB suballocation slabs + DEFAULT buffer renames, 1024 PSO cache.
     cs2_combat=ROOT/'patches/dxmt-cs2-combat-optimizations.patch'
-    if hashlib.sha256(cs2_combat.read_bytes()).hexdigest()!='0da713eae083e205fa0bf19a67fdce0e7a62adca5ce2e95dc32c1e0a7ffe91d6':raise ValueError('CS2 combat optimizations patch changed')
+    if hashlib.sha256(cs2_combat.read_bytes()).hexdigest()!='d9cf32b0632308204948669438479d60ea781383e4b803e584f3db9c9bf896e5':raise ValueError('CS2 combat optimizations patch changed')
     check=subprocess.run(['git','apply','--check',str(cs2_combat)],cwd=source,capture_output=True)
     if check.returncode==0:run('git','apply',cs2_combat,cwd=source)
     else:run('git','apply','--reverse','--check',cs2_combat,cwd=source)

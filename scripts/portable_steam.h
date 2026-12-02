@@ -445,6 +445,8 @@ static NSString *gamesProfile(NSString *profile, NSDictionary *gameOptions) {
             NSString *key=[[lines[j] componentsSeparatedByString:@"="][0] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
             if([key isEqual:@"dxgi.fullscreenCanvasWidth"] && width>=640 && width<=16384)lines[j]=[NSString stringWithFormat:@"%@ = %ld",key,(long)width];
             else if([key isEqual:@"dxgi.fullscreenCanvasHeight"] && height>=480 && height<=16384)lines[j]=[NSString stringWithFormat:@"%@ = %ld",key,(long)height];
+            else if([game->key isEqual:@"deadlock"] && [key isEqual:@"dxgi.presentPacing"])
+                lines[j]=@"dxgi.presentPacing = False";
             else if([key isEqual:@"d3d11.shaderCompilerThreads"]) {
                 NSUInteger cores=NSProcessInfo.processInfo.activeProcessorCount,workers=8;
                 if([game->key isEqual:@"cs2"])

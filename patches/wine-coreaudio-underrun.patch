@@ -9,20 +9,22 @@
  
  #undef LoadResource
  #undef CompareString
-@@ -91,7 +93,8 @@
+@@ -91,7 +93,9 @@
      AUDCLNT_SHAREMODE share;
      HANDLE event;
  
 -    BOOL playing, please_quit;
-+    BOOL playing, please_quit, wake_pending;
++    BOOL playing, please_quit, wake_pending, is_float, had_underrun;
++    float last_sample[8];
 +    dispatch_semaphore_t render_wake;
      REFERENCE_TIME period;
      UINT32 period_frames;
      UINT32 bufsize_frames, resamp_bufsize_frames;
-@@ -107,6 +110,16 @@
+@@ -106,6 +110,39 @@
+ 
  static const REFERENCE_TIME def_period = 100000;
  static const REFERENCE_TIME min_period = 50000;
- 
++
 +static BOOL legacy_audio_timing(void)
 +{
 +    static int legacy = -1;
@@ -33,10 +35,32 @@
 +    return legacy > 0;
 +}
 +
++static BOOL no_audio_limiter(void)
++{
++    static int disabled = -1;
++    if (disabled < 0) {
++        const char *v = getenv("WINECOREAUDIO_NO_LIMITER");
++        disabled = (v && v[0] == '1' && v[1] == '\0') ? 1 : 0;
++    }
++    return disabled > 0;
++}
++
++static inline float soft_limit_sample(float x)
++{
++    float ax;
++    if (!(x == x) || x > 1e6f || x < -1e6f) return 0.0f;
++    ax = x < 0.0f ? -x : x;
++    if (ax <= 0.85f) return x;
++    {
++        float d = ax - 0.85f;
++        float out = 0.85f + (0.10f * d) / (0.10f + d);
++        return x < 0.0f ? -out : out;
++    }
++}
+ 
  static ULONG_PTR zero_bits = 0;
  
- static NTSTATUS unix_not_implemented(void *args)
-@@ -397,6 +410,7 @@
+@@ -397,6 +434,7 @@
  {
      struct coreaudio_stream *stream = user;
      UINT32 to_copy_bytes, to_copy_frames, chunk_bytes, lcl_offs_bytes;
@@ -44,7 +68,7 @@
  
      os_unfair_lock_lock(&stream->lock);
  
-@@ -416,6 +430,11 @@
+@@ -416,13 +454,64 @@
          stream->lcl_offs_frames += to_copy_frames;
          stream->lcl_offs_frames %= stream->bufsize_frames;
          stream->held_frames -= to_copy_frames;
@@ -56,17 +80,61 @@
      }else
          to_copy_bytes = to_copy_frames = 0;
  
-@@ -424,6 +443,9 @@
+-    if(nframes > to_copy_frames)
++    if(stream->is_float){
++        float *out = (float *)data->mBuffers[0].mData;
++        UINT32 ch = stream->fmt->nChannels;
++        UINT32 tracked = ch < 8 ? ch : 8;
++        BOOL use_limiter = !no_audio_limiter();
++        if(to_copy_frames > 0){
++            if(use_limiter){
++                UINT32 i, total = to_copy_frames * ch;
++                for(i = 0; i < total; ++i)
++                    out[i] = soft_limit_sample(out[i]);
++            }
++            if(stream->had_underrun){
++                UINT32 f, c, ramp = to_copy_frames < 32 ? to_copy_frames : 32;
++                for(f = 0; f < ramp; ++f){
++                    float gain = (float)(f + 1) / (float)(ramp + 1);
++                    for(c = 0; c < ch; ++c)
++                        out[f * ch + c] *= gain;
++                }
++                stream->had_underrun = FALSE;
++            }
++            {
++                UINT32 c, base = (to_copy_frames - 1) * ch;
++                for(c = 0; c < tracked; ++c)
++                    stream->last_sample[c] = out[base + c];
++            }
++        }
++        if(nframes > to_copy_frames){
++            UINT32 rem = nframes - to_copy_frames;
++            UINT32 ramp = rem < 32 ? rem : 32;
++            UINT32 f, c;
++            float *sil = out + to_copy_frames * ch;
++            silence_buffer(stream, (BYTE *)sil, rem);
++            if(stream->playing){
++                for(f = 0; f < ramp; ++f){
++                    float gain = (float)(ramp - f) / (float)(ramp + 1);
++                    for(c = 0; c < tracked; ++c)
++                        sil[f * ch + c] = stream->last_sample[c] * gain;
++                }
++                for(c = 0; c < tracked; ++c)
++                    stream->last_sample[c] = 0.0f;
++                stream->had_underrun = TRUE;
++            }
++        }
++    }else if(nframes > to_copy_frames)
+         silence_buffer(stream, ((BYTE *)data->mBuffers[0].mData) + to_copy_bytes, nframes - to_copy_frames);
  
      os_unfair_lock_unlock(&stream->lock);
- 
++
 +    if (should_wake)
 +        dispatch_semaphore_signal(stream->render_wake);
-+
+ 
      return noErr;
  }
- 
-@@ -454,9 +476,15 @@
+@@ -454,9 +543,15 @@
      AudioBufferList list;
      OSStatus sc;
      UINT32 cap_wri_offs_frames;
@@ -82,7 +150,7 @@
      cap_wri_offs_frames = (stream->cap_offs_frames + stream->cap_held_frames) % stream->cap_bufsize_frames;
  
      list.mNumberBuffers = 1;
-@@ -490,13 +518,26 @@
+@@ -490,13 +585,26 @@
  
          stream->cap_held_frames += list.mBuffers[0].mDataByteSize / stream->fmt->nBlockAlign;
          if(stream->cap_held_frames > stream->cap_bufsize_frames){
@@ -111,10 +179,19 @@
      return noErr;
  }
  
-@@ -753,6 +794,36 @@
+@@ -687,6 +795,7 @@
+                                   kAudioUnitScope_Input, 0, &layout, sizeof(layout));
+         if (sc != noErr)
+             WARN("Couldn't set channel layout: %d\n", (int)sc);
++
+     }
+ 
+     return S_OK;
+@@ -752,6 +861,36 @@
+     stream->bufsize_frames = muldiv(params->duration, stream->fmt->nSamplesPerSec, 10000000);
      if(params->share == AUDCLNT_SHAREMODE_EXCLUSIVE)
          stream->bufsize_frames -= stream->bufsize_frames % stream->period_frames;
- 
++
 +    if(!legacy_audio_timing()){
 +        UInt32 io_frames = 512, prop_size = sizeof(io_frames);
 +        AudioObjectPropertyScope scope = (stream->flow == eCapture)
@@ -144,15 +221,15 @@
 +        }
 +        stream->render_wake = dispatch_semaphore_create(0);
 +    }
-+
+ 
      if(!(stream->unit = get_audiounit(stream->flow, stream->dev_id))){
          params->result = AUDCLNT_E_DEVICE_INVALIDATED;
-         goto end;
-@@ -760,7 +831,36 @@
+@@ -760,7 +899,37 @@
  
      params->result = ca_setup_audiounit(stream->flow, stream->unit, stream->fmt, &stream->dev_desc, &stream->converter);
      if(FAILED(params->result)) goto end;
-+
++    stream->is_float = (stream->dev_desc.mFormatID == kAudioFormatLinearPCM && (stream->dev_desc.mFormatFlags & kAudioFormatFlagIsFloat) && stream->fmt->wBitsPerSample == 32);
+ 
 +    size = stream->bufsize_frames * stream->fmt->nBlockAlign;
 +    if(NtAllocateVirtualMemory(GetCurrentProcess(), (void **)&stream->local_buffer, zero_bits,
 +                               &size, MEM_COMMIT, PAGE_READWRITE)){
@@ -160,7 +237,7 @@
 +        goto end;
 +    }
 +    silence_buffer(stream, stream->local_buffer, stream->bufsize_frames);
- 
++
 +    if(stream->flow == eCapture){
 +        UINT32 resamp_period = muldiv(stream->period_frames, stream->dev_desc.mSampleRate,
 +                                      stream->fmt->nSamplesPerSec);
@@ -185,17 +262,19 @@
      input.inputProcRefCon = stream;
      if(stream->flow == eCapture){
          input.inputProc = ca_capture_cb;
-@@ -808,25 +908,19 @@
+@@ -806,27 +975,21 @@
+     if(sc != noErr){
+         WARN("Unit failed to start: %x\n", (int)sc);
          params->result = osstatus_to_hresult(sc);
-         goto end;
-     }
+-        goto end;
+-    }
 -
 -    size = stream->bufsize_frames * stream->fmt->nBlockAlign;
 -    if(NtAllocateVirtualMemory(GetCurrentProcess(), (void **)&stream->local_buffer, zero_bits,
 -                               &size, MEM_COMMIT, PAGE_READWRITE)){
 -        params->result = E_OUTOFMEMORY;
--        goto end;
--    }
+         goto end;
+     }
 -    silence_buffer(stream, stream->local_buffer, stream->bufsize_frames);
 -
 -    if(stream->flow == eCapture){
@@ -218,7 +297,7 @@
          free(stream->fmt);
          free(stream);
      } else {
-@@ -845,6 +939,8 @@
+@@ -845,6 +1008,8 @@
  
      if(params->timer_thread){
          stream->please_quit = TRUE;
@@ -227,7 +306,7 @@
          NtWaitForSingleObject(params->timer_thread, FALSE, NULL);
          NtClose(params->timer_thread);
      }
-@@ -855,6 +951,7 @@
+@@ -855,6 +1020,7 @@
      }
  
      if(stream->converter) AudioConverterDispose(stream->converter);
@@ -235,7 +314,7 @@
      free(stream->resamp_buffer);
      free(stream->wrap_buffer);
      free(stream->cap_buffer);
-@@ -1212,9 +1309,11 @@
+@@ -1212,9 +1378,11 @@
      OSStatus sc;
  
      /* the resampling process often needs more source frames than we'd
@@ -250,7 +329,7 @@
          AudioBufferList converted_list;
          UInt32 wanted_frames = stream->period_frames;
  
-@@ -1448,6 +1547,21 @@
+@@ -1448,6 +1616,21 @@
      struct coreaudio_stream *stream = handle_get_stream(params->stream);
      LARGE_INTEGER delay, next, last;
      int adjust;
@@ -272,7 +351,7 @@
  
      delay.QuadPart = -stream->period;
      NtQueryPerformanceCounter(&last, NULL);
-@@ -1519,12 +1633,14 @@
+@@ -1519,12 +1702,14 @@
          stream->getbuf_last = params->frames;
      }
  
@@ -288,7 +367,7 @@
      return STATUS_SUCCESS;
  }
  
-@@ -1533,6 +1649,7 @@
+@@ -1533,6 +1718,7 @@
      struct release_render_buffer_params *params = args;
      struct coreaudio_stream *stream = handle_get_stream(params->stream);
      BYTE *buffer;
@@ -296,23 +375,26 @@
  
      os_unfair_lock_lock(&stream->lock);
  
-@@ -1564,10 +1681,19 @@
+@@ -1563,12 +1749,22 @@
+         stream->held_frames += params->written_frames;
          stream->written_frames += params->written_frames;
          stream->getbuf_last = 0;
- 
++
 +        if(stream->playing && stream->render_wake && !stream->wake_pending &&
++           stream->held_frames < (stream->bufsize_frames / 2) &&
 +           (stream->bufsize_frames - stream->held_frames) >= stream->period_frames){
 +            stream->wake_pending = TRUE;
 +            should_wake = TRUE;
 +        }
-+
+ 
          params->result = S_OK;
      }
  
      os_unfair_lock_unlock(&stream->lock);
-+
+ 
 +    if(should_wake)
 +        dispatch_semaphore_signal(stream->render_wake);
- 
++
      return STATUS_SUCCESS;
  }
+ 

@@ -1318,13 +1318,13 @@
 +      return 0;
 +    char *end = nullptr;
 +    unsigned long long parsed = std::strtoull(v, &end, 10);
-+    if (!end || *end || parsed < DXMT_PAGE_SIZE || parsed > 262144ull || (parsed & (parsed - 1)) != 0)
++    if (!end || *end || parsed < DXMT_PAGE_SIZE || parsed > 524288ull || (parsed & (parsed - 1)) != 0)
 +      return 0;
 +    return parsed;
 +  }();
 +  if (configured)
 +    return configured;
-+  return large_slab ? 65536ull : 16384ull;
++  return large_slab ? 262144ull : 16384ull;
 +#endif
 +}
 +
@@ -1484,7 +1484,7 @@
  #include <errno.h>
  
 -enum { QueueCapacity = 2048, OverflowCapacity = 256, TraceCapacity = 512, StateCapacity = 256,
-+enum { QueueCapacity = 2048, OverflowCapacity = 256, TraceCapacity = 512, StateCapacity = 1024,
++enum { QueueCapacity = 2048, OverflowCapacity = 256, TraceCapacity = 512, StateCapacity = 2048,
         RecipeCapacity = 32768, LibraryCapacity = 65536, EnumerationCapacity = 131072 };
  static const uint64_t QueueByteLimit = 32u * 1024u * 1024u;
  static const uint64_t OverflowByteLimit = 8u * 1024u * 1024u;
