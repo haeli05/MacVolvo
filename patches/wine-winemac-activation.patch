@@ -218,16 +218,23 @@ index 6e1afe0..d1e7ad8 100644
      updateLayers(window, state);
      state->layingOut = NO;
  }
-@@ -342,6 +360,7 @@ void macdrv_v1_canvas_restore(WineWindow *window) {
-     [window.contentView setBounds:state->savedBounds];
-     [state->client setFrame:state->savedClientFrame];
+@@ -342,6 +360,8 @@ void macdrv_v1_canvas_restore(WineWindow *window) {
+-    [window.contentView setBounds:state->savedBounds];
+-    [state->client setFrame:state->savedClientFrame];
++    NSRect contentFrame = window.contentView.frame;
++    [window.contentView setBounds:NSMakeRect(0, 0, contentFrame.size.width, contentFrame.size.height)];
++    [state->client setFrame:window.contentView.bounds];
      [state->client setAutoresizingMask:state->savedAutoresizing];
 +    [window.contentView setNeedsDisplay:YES]; // draw the Win32 surface again
      updateLayers(window, state);
  }
  
-@@ -365,6 +384,7 @@ void macdrv_v1_canvas_transition(WineWindow *window, BOOL entering) {
-         [state->client setFrame:state->savedClientFrame];
+@@ -364,7 +385,9 @@ void macdrv_v1_canvas_transition(WineWindow *window, BOOL entering) {
+-        [window.contentView setBounds:state->savedBounds];
+-        [state->client setFrame:state->savedClientFrame];
++        NSRect contentFrame = window.contentView.frame;
++        [window.contentView setBounds:NSMakeRect(0, 0, contentFrame.size.width, contentFrame.size.height)];
++        [state->client setFrame:window.contentView.bounds];
          [state->client setAutoresizingMask:state->savedAutoresizing];
          [window setBackgroundColor:state->savedBackground];
 +        [window.contentView setNeedsDisplay:YES];
@@ -635,7 +642,7 @@ diff --git a/dlls/winemac.drv/display.c b/dlls/winemac.drv/display.c
 index 2663eb8..0be985b 100644
 --- a/dlls/winemac.drv/display.c
 +++ b/dlls/winemac.drv/display.c
-@@ -847,6 +847,71 @@ LONG macdrv_ChangeDisplaySettings(LPDEVMODEW displays, LPCWSTR primary_name, HWN
+@@ -847,6 +847,72 @@ LONG macdrv_ChangeDisplaySettings(LPDEVMODEW displays, LPCWSTR primary_name, HWN
  }
  
  
@@ -648,6 +655,7 @@ index 2663eb8..0be985b 100644
 + * the display's rectangle, so part of the game's window would be out of reach. */
 +static const struct { DWORD width, height; } canvas_sizes[] =
 +{
++    {1280, 720}, {1280, 960}, {1440, 1080}, {1600, 900}, {1600, 1200},
 +    {1920, 1080}, {1920, 1200}, {2560, 1440}, {2560, 1600}, {3840, 2160}, {3840, 2400},
 +};
 +

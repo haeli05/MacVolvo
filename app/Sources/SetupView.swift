@@ -309,6 +309,7 @@ struct FirstMatchTip: View {
 struct GamePicker: View {
     @Bindable var model:AppModel
     @Environment(\.colorScheme) private var scheme
+    @State private var main=MainDisplay.current
     private let tick=Timer.publish(every:15,on:.main,in:.common).autoconnect()
     var body:some View {
         VStack(spacing:12) {
@@ -316,7 +317,7 @@ struct GamePicker: View {
                 ForEach(AppModel.Game.allCases) { game in
                     VStack(alignment:.leading,spacing:8) {
                         tile(game)
-                        LaunchResolutionPicker(gameName:game.title,resolution:model.resolution(for:game),main:MainDisplay.current,
+                        LaunchResolutionPicker(gameName:game.title,resolution:model.resolution(for:game),main:main,
                                                disabled:model.busy || model.running == .game) { model.chooseResolution($0,for:game) }
                             .font(LauncherStyle.font(12)).padding(.leading,4)
                         Toggle("Fullscreen",isOn:Binding(get:{ model.fullscreen(game) },set:{ model.setFullscreen(game,$0) }))
@@ -330,7 +331,9 @@ struct GamePicker: View {
             if !model.installedGames.contains(model.selectedGame) {
                 LauncherNotice(text:"\(model.selectedGame.title) isn’t installed yet. Open Steam, find it in your Library (or the Store) and click Install. It appears here once it’s installed.",symbol:"arrow.down.circle")
             }
-        }.onReceive(tick) { _ in model.refreshGames() }
+        }
+        .onReceive(tick) { _ in model.refreshGames() }
+        .onReceive(NotificationCenter.default.publisher(for:NSApplication.didChangeScreenParametersNotification)) { _ in main=MainDisplay.current }
     }
     private func tile(_ game:AppModel.Game) -> some View {
         let selected=model.selectedGame == game, installed=model.installedGames.contains(game)

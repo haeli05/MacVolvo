@@ -479,6 +479,7 @@ struct HelpSheet:View {
                         }
                     }
                     RepositoryLink()
+                    SupportPanel()
                 }
             }.scrollIndicators(.hidden)
             HStack {
@@ -547,6 +548,7 @@ struct AboutSheet:View {
                     UpstreamLink()
                 }
             }
+            SupportPanel()
             Spacer(minLength:0)
             HStack(alignment:.bottom,spacing:20) {
                 Text(Brand.trademarks).font(LauncherStyle.font(10.5)).lineSpacing(1).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)

@@ -153,10 +153,13 @@ int main(int argc, const char *argv[]) { @autoreleasepool {
         text = (ROOT / "config/dxmt-source60-1200.conf").read_text()
         out = self.call(op="profile", text=text)["text"]
         cs2, deadlock = out.split("[deadlock.exe]")
-        self.assertIn("d3d11.shaderCompilerThreads = 4", cs2)
+        cores = os.cpu_count() or 8
+        expected_cs2 = max(4, min(8, cores // 2))
+        expected_deadlock = max(4, min(10, (cores * 2) // 3))
+        self.assertIn(f"d3d11.shaderCompilerThreads = {expected_cs2}", cs2)
         self.assertIn("dxgi.fullscreenCanvasWidth = 1920", cs2)
         self.assertIn("dxgi.fullscreenCanvasHeight = 1080", cs2)
-        self.assertIn("d3d11.shaderCompilerThreads = 8", deadlock)
+        self.assertIn(f"d3d11.shaderCompilerThreads = {expected_deadlock}", deadlock)
         self.assertIn("dxgi.fullscreenCanvasWidth = 2560", deadlock)
         self.assertIn("dxgi.fullscreenCanvasHeight = 1600", deadlock)
         self.assertEqual(out.count("d3d11.preferredMaxFrameRate = 0"), 2)

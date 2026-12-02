@@ -58,9 +58,12 @@ static NSDictionary *state(void) {return @{@"active_runtime":@"v1"};}
 static BOOL matches(NSString *text,NSString *pattern) {
     return [text rangeOfString:pattern options:NSRegularExpressionSearch].location!=NSNotFound;
 }
-static NSDictionary *wineEnv(NSString *engine) {(void)engine;return @{@"TEST_ROOT":root,@"TEST_MODE":mode};}
-static NSDictionary *clientEnvironment(NSDictionary *env,BOOL hud,BOOL gameMode) {
+static NSMutableDictionary *wineEnv(NSString *engine) {(void)engine;return [@{@"TEST_ROOT":root,@"TEST_MODE":mode} mutableCopy];}
+static NSMutableDictionary *clientEnvironment(NSMutableDictionary *env,BOOL hud,BOOL gameMode) {
     (void)hud;(void)gameMode;return env;
+}
+static NSMutableDictionary *gameCacheEnvironment(NSMutableDictionary *env,const void *game) {
+    (void)game;return env;
 }
 static void configureVoiceMicrophone(NSString *engine,id forced,BOOL apply,BOOL settle) {
     (void)engine;(void)forced;(void)apply;(void)settle;

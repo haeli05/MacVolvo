@@ -66,6 +66,13 @@ def build(work,tools,jobs,signing=SIGNING):
     check=subprocess.run(['git','apply','--check',str(cb_suballoc)],cwd=source,capture_output=True)
     if check.returncode==0:run('git','apply',cb_suballoc,cwd=source)
     else:run('git','apply','--reverse','--check',cb_suballoc,cwd=source)
+    # CS2 combat optimizations: CPU-spike pacing backoff, single-parse shader IR + CS prepare +
+    # in-memory AIR handover, 16/64 KB suballocation slabs + DEFAULT buffer renames, 1024 PSO cache.
+    cs2_combat=ROOT/'patches/dxmt-cs2-combat-optimizations.patch'
+    if hashlib.sha256(cs2_combat.read_bytes()).hexdigest()!='0da713eae083e205fa0bf19a67fdce0e7a62adca5ce2e95dc32c1e0a7ffe91d6':raise ValueError('CS2 combat optimizations patch changed')
+    check=subprocess.run(['git','apply','--check',str(cs2_combat)],cwd=source,capture_output=True)
+    if check.returncode==0:run('git','apply',cs2_combat,cwd=source)
+    else:run('git','apply','--reverse','--check',cs2_combat,cwd=source)
     wrapper=source/'portable_metal.py'
     shutil.copy2(ROOT/'scripts/portable_metal.py',wrapper);wrapper.chmod(0o755)
     env=os.environ.copy();env.pop('DESTDIR',None)

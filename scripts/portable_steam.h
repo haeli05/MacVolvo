@@ -445,7 +445,16 @@ static NSString *gamesProfile(NSString *profile, NSDictionary *gameOptions) {
             NSString *key=[[lines[j] componentsSeparatedByString:@"="][0] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
             if([key isEqual:@"dxgi.fullscreenCanvasWidth"] && width>=640 && width<=16384)lines[j]=[NSString stringWithFormat:@"%@ = %ld",key,(long)width];
             else if([key isEqual:@"dxgi.fullscreenCanvasHeight"] && height>=480 && height<=16384)lines[j]=[NSString stringWithFormat:@"%@ = %ld",key,(long)height];
-            else if([game->key isEqual:@"cs2"] && [key isEqual:@"d3d11.shaderCompilerThreads"])lines[j]=@"d3d11.shaderCompilerThreads = 4";
+            else if([key isEqual:@"d3d11.shaderCompilerThreads"]) {
+                NSUInteger cores=NSProcessInfo.processInfo.activeProcessorCount,workers=8;
+                if([game->key isEqual:@"cs2"])
+                    workers=cores/2<4 ? 4 : (cores/2>8 ? 8 : cores/2);
+                else if([game->key isEqual:@"deadlock"]) {
+                    NSUInteger scaled=(cores*2)/3;
+                    workers=scaled<4 ? 4 : (scaled>10 ? 10 : scaled);
+                }
+                lines[j]=[NSString stringWithFormat:@"d3d11.shaderCompilerThreads = %lu",(unsigned long)workers];
+            }
         }
         [out appendFormat:@"[%@]%@\n",game->exe,[lines componentsJoinedByString:@"\n"]];
     }

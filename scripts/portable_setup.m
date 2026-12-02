@@ -544,14 +544,218 @@ static NSMutableDictionary *clientEnvironment(NSMutableDictionary *env, BOOL hud
         @"MTL_HUD_ELEMENTS":@"device,rosetta,layersize,memory,gamemode,fps,gputime,frameinterval,frameintervalgraph,shaders"}];
     return env;
 }
+static NSString *gameCacheNamespace(const MVGame *game) {
+    return game ? [NSString stringWithFormat:@"macvolvo-%@-v1",game->key] : @"macvolvo-v1";
+}
 static NSMutableDictionary *gameCacheEnvironment(NSMutableDictionary *env, const MVGame *game) {
 #ifndef MACVOLVO_GPTK4
-    if(game)env[@"DXMT_PIPELINE_CACHE_NAMESPACE"]=[NSString stringWithFormat:@"macvolvo-%@-v1",game->key];
+    if(game) env[@"DXMT_PIPELINE_CACHE_NAMESPACE"]=gameCacheNamespace(game);
+    // Shipped winemetal.so clamps to StateCapacity (256 in v1.2, 1024 with combat patch).
+    env[@"DXMT_PIPELINE_CACHE_PREWARM_LIMIT"]=@"512";
 #else
     (void)game;
 #endif
     return env;
 }
+#ifndef MACVOLVO_GPTK4
+/* DXMTPipelineCache hashes MTLDevice.registryID into its cache directory name, and macOS
+ * reassigns registryID on reboot. Fold earlier folders for this game's namespace on this
+ * macOS/GPU into the current registryID folder before launch so learned recipes and
+ * MTLBinaryArchives survive restarts without cross-contaminating other games' folders. */
+static NSString *mvPipelineIdentityHash(NSString *ns, NSString *osVer, uint64_t regID, NSString *gpu) {
+    NSString *ident=[NSString stringWithFormat:@"dxmt-render-cache-v1|%@|%@|%llu|%@",ns,osVer,(unsigned long long)regID,gpu];
+    NSData *utf8=[ident dataUsingEncoding:NSUTF8StringEncoding];
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(utf8.bytes,(CC_LONG)utf8.length,digest);
+    NSMutableString *hex=[NSMutableString stringWithCapacity:CC_SHA256_DIGEST_LENGTH*2];
+    for(unsigned int i=0;i<sizeof(digest);i++)[hex appendFormat:@"%02x",digest[i]];
+    return hex;
+}
+static BOOL mvDecodeHex32(NSString *hex, unsigned char out[32]) {
+    if(hex.length!=64)return NO;
+    const char *s=hex.UTF8String;if(!s)return NO;
+    for(unsigned i=0;i<32;i++) {
+        int hi=s[i*2],lo=s[i*2+1];
+        hi=(hi>='0'&&hi<='9')?hi-'0':((hi>='a'&&hi<='f')?hi-'a'+10:-1);
+        lo=(lo>='0'&&lo<='9')?lo-'0':((lo>='a'&&lo<='f')?lo-'a'+10:-1);
+        if(hi<0 || lo<0)return NO;
+        out[i]=(unsigned char)((hi<<4)|lo);
+    }
+    return YES;
+}
+static uint64_t mvFolderBytes(NSString *folder) {
+    uint64_t total=0;
+    NSDirectoryEnumerator *it=[fm enumeratorAtPath:folder];NSString *rel;
+    while((rel=[it nextObject])) {
+        struct stat st;
+        if(!lstat(join(folder,rel).fileSystemRepresentation,&st) && S_ISREG(st.st_mode) && st.st_size>0)
+            total+=(uint64_t)st.st_size;
+    }
+    return total;
+}
+static void consolidatePipelineCacheWithIdentity(const MVGame *game, NSString *osVer, uint64_t currentID, NSString *gpu) {
+    if(!game || !osVer.length || !gpu.length)return;
+    NSString *cacheDir=join(root,@"cache/pipelines");
+    if(![fm fileExistsAtPath:cacheDir])return;
+    NSString *targetNS=gameCacheNamespace(game);
+    NSString *currentHash=mvPipelineIdentityHash(targetNS,osVer,currentID,gpu);
+    NSMutableSet *activeHashes=[NSMutableSet setWithObject:currentHash];
+    for(NSUInteger i=0;i<mvGameCount;i++)
+        [activeHashes addObject:mvPipelineIdentityHash(gameCacheNamespace(&mvGames[i]),osVer,currentID,gpu)];
+    NSMutableDictionary *wanted=[NSMutableDictionary dictionary];
+    NSMutableArray *allFolders=[NSMutableArray array];
+    for(NSString *name in [fm contentsOfDirectoryAtPath:cacheDir error:nil]) {
+        unsigned char raw[32];
+        if(!mvDecodeHex32(name,raw))continue;
+        NSString *full=join(cacheDir,name);struct stat st;
+        if(lstat(full.fileSystemRepresentation,&st) || !S_ISDIR(st.st_mode))continue;
+        if(![fm fileExistsAtPath:join(full,@"recipes")])continue;
+        [allFolders addObject:full];
+        if(![activeHashes containsObject:name])
+            wanted[[NSData dataWithBytes:raw length:32]]=full;
+    }
+    if(!wanted.count)return;
+    NSMutableArray *candidatePrefixes=[NSMutableArray arrayWithObject:[NSString stringWithFormat:@"dxmt-render-cache-v1|%@|%@|",targetNS,osVer]];
+    if([game->key isEqual:@"cs2"] || ([game->key isEqual:@"deadlock"] && ![fm fileExistsAtPath:gamePath(&mvGames[0])]))
+        [candidatePrefixes addObject:[NSString stringWithFormat:@"dxmt-render-cache-v1|macvolvo-v1|%@|",osVer]];
+    NSData *suffixData=[[NSString stringWithFormat:@"|%@",gpu] dataUsingEncoding:NSUTF8StringEncoding];
+    NSMutableArray *matchedDonors=[NSMutableArray array];
+    NSMutableSet *exactDonors=[NSMutableSet set];
+    for(NSUInteger pIdx=0;pIdx<candidatePrefixes.count;pIdx++) {
+        NSString *prefixStr=candidatePrefixes[pIdx];
+        NSData *prefixData=[prefixStr dataUsingEncoding:NSUTF8StringEncoding];
+        char buf[1024];
+        if(prefixData.length+suffixData.length+24>=sizeof(buf))continue;
+        memcpy(buf,prefixData.bytes,prefixData.length);
+        if(pIdx>0 && wanted.count) {
+            int idLen=snprintf(buf+prefixData.length,24,"%llu",(unsigned long long)currentID);
+            if(idLen>0) {
+                memcpy(buf+prefixData.length+(size_t)idLen,suffixData.bytes,suffixData.length);
+                unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+                CC_SHA256(buf,(CC_LONG)(prefixData.length+(size_t)idLen+suffixData.length),digest);
+                NSData *key=[NSData dataWithBytesNoCopy:digest length:32 freeWhenDone:NO];
+                NSString *donor=wanted[key];
+                if(donor) {
+                    [matchedDonors addObject:donor];
+                    [wanted removeObjectForKey:key];
+                }
+            }
+        }
+        for(uint64_t dist=1;dist<=(1ULL<<16) && wanted.count;dist++) {
+            uint64_t ids[2]={currentID+dist,currentID-dist};
+            for(int k=0;k<2 && wanted.count;k++) {
+                int idLen=snprintf(buf+prefixData.length,24,"%llu",(unsigned long long)ids[k]);
+                if(idLen<=0)continue;
+                memcpy(buf+prefixData.length+(size_t)idLen,suffixData.bytes,suffixData.length);
+                unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+                CC_SHA256(buf,(CC_LONG)(prefixData.length+(size_t)idLen+suffixData.length),digest);
+                NSData *key=[NSData dataWithBytesNoCopy:digest length:32 freeWhenDone:NO];
+                NSString *donor=wanted[key];
+                if(donor) {
+                    [matchedDonors addObject:donor];
+                    if(pIdx==0)[exactDonors addObject:donor];
+                    [wanted removeObjectForKey:key];
+                }
+            }
+        }
+    }
+    if(!matchedDonors.count)return;
+    [matchedDonors sortUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
+        BOOL archA=[fm fileExistsAtPath:join(a,@"archive.json")] || [fm contentsOfDirectoryAtPath:join(a,@"archives") error:nil].count>0;
+        BOOL archB=[fm fileExistsAtPath:join(b,@"archive.json")] || [fm contentsOfDirectoryAtPath:join(b,@"archives") error:nil].count>0;
+        if(archA!=archB)return archB ? NSOrderedDescending : NSOrderedAscending;
+        BOOL exactA=[exactDonors containsObject:a],exactB=[exactDonors containsObject:b];
+        if(exactA!=exactB)return exactB ? NSOrderedDescending : NSOrderedAscending;
+        NSDate *da=[fm attributesOfItemAtPath:join(a,@"recipes") error:nil][NSFileModificationDate] ?: NSDate.distantPast;
+        NSDate *db=[fm attributesOfItemAtPath:join(b,@"recipes") error:nil][NSFileModificationDate] ?: NSDate.distantPast;
+        return [db compare:da];
+    }];
+    NSString *currentDir=join(cacheDir,currentHash);
+    NSMutableArray *lockTargets=[matchedDonors mutableCopy];
+    if([fm fileExistsAtPath:currentDir])[lockTargets addObject:currentDir];
+    int *fds=calloc(lockTargets.count,sizeof(int));if(!fds)return;
+    NSUInteger locked=0;BOOL lockFailed=NO;
+    for(NSString *folder in lockTargets) {
+        int fd=open(join(folder,@"write.lock").fileSystemRepresentation,O_CREAT|O_RDWR|O_NOFOLLOW,0600);
+        if(fd<0 || flock(fd,LOCK_EX|LOCK_NB)!=0) {if(fd>=0)close(fd);lockFailed=YES;break;}
+        fds[locked++]=fd;
+    }
+    if(!lockFailed && freeBytes()>(1ULL<<30)) {
+        NSUInteger moved=0,added=0;
+        if(![fm fileExistsAtPath:currentDir]) {
+            NSString *primary=matchedDonors.firstObject;
+            if([fm moveItemAtPath:primary toPath:currentDir error:nil]) {
+                [matchedDonors removeObjectAtIndex:0];moved=1;
+            }
+        }
+        if([fm fileExistsAtPath:currentDir] && matchedDonors.count) {
+            NSString *dstRecipes=join(currentDir,@"recipes"),*dstLibs=join(currentDir,@"libraries");
+            [fm createDirectoryAtPath:dstRecipes withIntermediateDirectories:YES attributes:nil error:nil];
+            [fm createDirectoryAtPath:dstLibs withIntermediateDirectories:YES attributes:nil error:nil];
+            uint64_t used=mvFolderBytes(currentDir),mergeLimit=256ULL*1048576ULL;
+            for(NSString *donor in matchedDonors) {
+                NSString *srcRecipes=join(donor,@"recipes"),*srcLibs=join(donor,@"libraries");
+                NSMutableArray *candidates=[NSMutableArray array];
+                for(NSString *rfile in [fm contentsOfDirectoryAtPath:srcRecipes error:nil]) {
+                    unsigned char dummy[32];
+                    if(![rfile hasSuffix:@".json"] || !mvDecodeHex32([rfile stringByDeletingPathExtension],dummy))continue;
+                    if([fm fileExistsAtPath:join(dstRecipes,rfile)])continue;
+                    NSData *rdata=[NSData dataWithContentsOfFile:join(srcRecipes,rfile)];
+                    NSDictionary *robj=rdata?[NSJSONSerialization JSONObjectWithData:rdata options:0 error:nil]:nil;
+                    NSDictionary *recipe=[robj isKindOfClass:NSDictionary.class]?robj[@"recipe"]:nil;
+                    if(![recipe isKindOfClass:NSDictionary.class])continue;
+                    NSMutableArray *missingLibs=[NSMutableArray array];uint64_t addBytes=rdata.length;BOOL ok=YES;
+                    for(NSString *stage in @[@"vertex",@"fragment"]) {
+                        NSDictionary *sdict=[recipe[stage] isKindOfClass:NSDictionary.class]?recipe[stage]:nil;
+                        NSString *libKey=sdict[@"library"];if(!libKey)continue;
+                        if(!mvDecodeHex32(libKey,dummy)) {ok=NO;break;}
+                        NSString *libFile=[libKey stringByAppendingString:@".air"];
+                        if([fm fileExistsAtPath:join(dstLibs,libFile)])continue;
+                        struct stat lst;
+                        if(lstat(join(srcLibs,libFile).fileSystemRepresentation,&lst) || !S_ISREG(lst.st_mode) || lst.st_size<=0) {ok=NO;break;}
+                        [missingLibs addObject:libFile];addBytes+=(uint64_t)lst.st_size;
+                    }
+                    if(!ok)continue;
+                    NSNumber *cost=[robj[@"cost_us"] isKindOfClass:NSNumber.class]?robj[@"cost_us"]:@(0);
+                    [candidates addObject:@{@"rfile":rfile,@"libs":missingLibs,@"bytes":@(addBytes),@"cost":cost}];
+                }
+                [candidates sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+                    NSComparisonResult cmp=[b[@"cost"] compare:a[@"cost"]];
+                    return cmp!=NSOrderedSame ? cmp : [a[@"rfile"] compare:b[@"rfile"]];
+                }];
+                BOOL donorError=NO;
+                for(NSDictionary *cand in candidates) {
+                    uint64_t addBytes=[cand[@"bytes"] unsignedLongLongValue];
+                    if(used+addBytes>mergeLimit)continue;
+                    NSString *rfile=cand[@"rfile"];
+                    BOOL ok=YES;
+                    for(NSString *libFile in cand[@"libs"]) {
+                        if([fm fileExistsAtPath:join(dstLibs,libFile)])continue;
+                        if(![fm copyItemAtPath:join(srcLibs,libFile) toPath:join(dstLibs,libFile) error:nil]) {ok=NO;donorError=YES;break;}
+                    }
+                    if(ok) {
+                        if([fm copyItemAtPath:join(srcRecipes,rfile) toPath:join(dstRecipes,rfile) error:nil]) {
+                            used+=addBytes;added++;
+                        } else {
+                            donorError=YES;
+                        }
+                    }
+                }
+                if(!donorError)[fm removeItemAtPath:donor error:nil];
+            }
+        }
+        if(moved || added)event(@"pipeline_cache_consolidated",@{@"game":game->key,@"moved":@(moved),@"added":@(added)});
+    }
+    for(NSUInteger i=0;i<locked;i++)close(fds[i]);
+    free(fds);
+}
+static void consolidatePipelineCache(const MVGame *game) {
+    if(!game)return;
+    id<MTLDevice> device=MTLCreateSystemDefaultDevice();
+    if(!device)return;
+    consolidatePipelineCacheWithIdentity(game,NSProcessInfo.processInfo.operatingSystemVersionString,device.registryID,device.name);
+}
+#endif
 /* Steam can be running silently in the tray, with its window owned by CEF rather
  * than steam.exe's macOS application. Ask Steam to show its main window through
  * its normal IPC path; merely activating that macOS application cannot restore it. */
@@ -593,7 +797,12 @@ static void launchClient(BOOL diagnostic, NSString *play, NSString *fullscreen, 
     BOOL needsOptions=NO;
     if(!steamLaunchOptionsNeedUpdate(defaults,&needsOptions))fail(@"steam_launch_options_invalid");
     NSDictionary *s=state();
-    BOOL environmentChanged=![s[@"session_hud"] isEqual:@(hud)] || ![s[@"session_game_mode"] isEqual:@(gameMode)];
+#ifndef MACVOLVO_GPTK4
+    BOOL namespaceChanged=game && ![s[@"session_cache_namespace"] isEqual:gameCacheNamespace(game)];
+#else
+    BOOL namespaceChanged=NO;
+#endif
+    BOOL environmentChanged=![s[@"session_hud"] isEqual:@(hud)] || ![s[@"session_game_mode"] isEqual:@(gameMode)] || namespaceChanged;
     BOOL needsWindowFix=existing.count && steamWindowFixNeeded();
     // Steam owns its children's environment and cached launch options. Reopen an idle
     // client cleanly when those change; never edit a live client's account config.
@@ -609,6 +818,14 @@ static void launchClient(BOOL diagnostic, NSString *play, NSString *fullscreen, 
         if(game && [game->key isEqual:@"deadlock"])fail(@"game_renderer_write_failed");
         event(@"game_renderer_configuration_skipped",@{@"game":@"deadlock"});
     }
+    const MVGame *cacheGame=game;
+    if(!cacheGame) {
+        NSArray *installed=installedGames();
+        if(installed.count==1)cacheGame=mvGame(installed.firstObject);
+    }
+#ifndef MACVOLVO_GPTK4
+    if(cacheGame)consolidatePipelineCache(cacheGame);
+#endif
     if(game) {
         NSDictionary *choice=choices[game->key],*actual=fitted[game->key];
         if(![choice[@"width"] isEqual:actual[@"width"]] || ![choice[@"height"] isEqual:actual[@"height"]])
@@ -648,8 +865,10 @@ static void launchClient(BOOL diagnostic, NSString *play, NSString *fullscreen, 
     configureVoiceMicrophone(engine,nil,YES,YES);
     NSMutableDictionary *session=state();
     if(displays)session[@"session_displays"]=displays;
-    session[@"session_hud"]=@(hud);session[@"session_game_mode"]=@(gameMode);writeJSON(session,join(root,@"state.json"));
-    NSDictionary *env=gameCacheEnvironment(clientEnvironment(diagnostic?diagnosticEnvironment(engine):wineEnv(engine),hud,gameMode),game);
+    session[@"session_hud"]=@(hud);session[@"session_game_mode"]=@(gameMode);
+    session[@"session_cache_namespace"]=gameCacheNamespace(cacheGame);
+    writeJSON(session,join(root,@"state.json"));
+    NSDictionary *env=gameCacheEnvironment(clientEnvironment(diagnostic?diagnosticEnvironment(engine):wineEnv(engine),hud,gameMode),cacheGame);
     NSTask *p=task(join(engine,@"bin/wine"),client,env,[NSString stringWithFormat:@"steam-%@.log",NSUUID.UUID.UUIDString]);
     saveStage(@"battlenet_started");event(@"battlenet_open",@{@"pid":@(p.processIdentifier)});
     if(game)event(@"game_launch_requested",@{@"game":game->key});

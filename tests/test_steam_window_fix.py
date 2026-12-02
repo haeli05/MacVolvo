@@ -56,7 +56,8 @@ int main(int argc,const char **argv) {@autoreleasepool {
 static BOOL needsRepair,closed,settled,configured;
 static BOOL steamWindowFixNeeded(void) {return needsRepair;}
 static BOOL steamLaunchOptionsNeedUpdate(NSDictionary *options,BOOL *needs) {(void)options;*needs=NO;return YES;}
-static NSDictionary *state(void) {return @{@"session_hud":@NO,@"session_game_mode":@YES};}
+static NSDictionary *state(void) {return @{@"session_hud":@NO,@"session_game_mode":@YES,@"session_cache_namespace":@"macvolvo-v1"};}
+static NSString *gameCacheNamespace(const void *game) {(void)game;return @"macvolvo-v1";}
 static void fail(NSString *code) {(void)code;abort();}
 static void event(NSString *stage,id details) {(void)stage;(void)details;}
 static void closeClient(NSString *guard) {(void)guard;closed=YES;}
@@ -65,6 +66,7 @@ static BOOL configureSteamLaunchOptions(NSDictionary *options) {(void)options;co
 static void run(void) {
     NSArray *existing=@[@{@"kind":@"client"}];
     NSDictionary *defaults=@{};NSString *engine=@"fixture",*sessionDisplays=nil;
+    const void *game=NULL;
     BOOL hud=NO,gameMode=YES,displaysChanged=NO;
 ''' + decision + r'''
 }

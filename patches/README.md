@@ -61,6 +61,46 @@ slices from a shared page via direct `memcpy` instead of allocating a new
 `GpuManaged` Metal buffer per rename. Set `DXMT_DEFAULT_CB_SUBALLOC=0` to
 disable for A/B comparisons.
 
+`dxmt-cs2-combat-optimizations.patch` addresses CS2 gunfight lag spikes:
+- Frame-pacing mode 3 (`PacingFromSlack`) immediately drops artificial sleep and
+  flushes stale corridor slack when a frame arrives after the GPU fence
+  (`slack < 0`), preventing 9 consecutive frames of up to 8 ms forced sleep when
+  CPU time spikes in a gunfight, and bounds recovery ramp to +0.5 ms/frame
+  (`DXMT_PACING_FAST_BACKOFF=0` disables).
+- Defers `ir_release_if_idle()` until after `Add*Shader` queues `prepare()` tasks
+  so DXBC shaders are parsed by `SM50Initialize` once instead of twice; pre-translates
+  Compute Shaders (`ShaderVariantDefault`) and single-RT 8-bit UNORM Pixel Shaders
+  on `prepare_scheduler_`; hands prepared AIR bitcode directly to foreground
+  `get_shader()` in memory (avoiding the 20 ms SQLite WAL commit race and
+  reclaiming finished `prepared_` tasks); and bounds per-signature VS×IL fanout
+  (`DXMT_CS2_SHADER_OPT=0` disables).
+- Raises dynamic buffer suballocation slabs to 16 KB (initial Apple Silicon VM
+  page) and 64 KB (`DynamicBuffer` hot renames), giving 4 KB–32 KB constant,
+  bone-matrix, particle, and UI buffers multi-slot suballocation instead of
+  per-draw `MTLBuffer` allocations (`DXMT_SUBALLOC_SLAB_BYTES` overrides), and
+  extends `DEFAULT` rename suballocation to non-output VB/IB/SRV buffers
+  (`DXMT_DEFAULT_BUFFER_SUBALLOC=0` disables).
+- Raises `DXMTPipelineCache` `StateCapacity` from 256 to 1,024 so larger startup
+  prewarm budgets keep CS2's active PSO working set resident and archived.
+- Eliminates per-draw CPU and Rosetta 2 overhead in `d3d11_context_impl.cpp`,
+  `d3d11_context_imm.cpp`, `d3d11_multithread.hpp`, `dxmt_allocation.hpp`, and
+  `winemetal_unix.c`: inlined single-thread lock fast path + thread-local TID
+  cache; `tzcnt` bound-slot `MarkDynamicBufferDirty` (`DXMT_FAST_MAP_DIRTY=0`
+  disables); zero-`QueryInterface` `RawShader`/`RawInputLayout` and state-object
+  redundancy checks; direct-mapped 128-entry graphics / 32-entry compute L1 PSO
+  caches (`DXMT_PSO_L1_CACHE=0` disables); adaptive mid-frame chunk splitting
+  (`DXMT_AUTO_CHUNK_DRAWS`, default `900`); single-lock dynamic `UpdateSubresource1`
+  and lock-free `Unmap` fast paths; inlined `Allocation::incRef`/`decRef` with
+  256-entry `RefAddChunk` slabs; bump-allocated encoder argument-buffer sizes;
+  `UseResource` batching (up to 64 resources/call), redundant Metal state
+  filtering, `dlsym` caching, and skipped unused color attachments in `winemetal.so`.
+- Fixes Deadlock / Source 2 swapchain replacement and fullscreen resolution
+  changes in `d3d11_swapchain.cpp`: refcounts shared `WineMetalView` handles
+  across replacement swapchains, passes swapchain `Width × Height` to
+  `ConfigureMetalViewCanvas`, tracks `native_target_width_`/`native_target_height_`
+  across `ResizeTarget` -> `ResizeBuffers(0, 0, ...)`, and synchronously updates
+  Win32 `GetClientRect` so Panorama UI click targets stay aligned.
+
 ## Wine
 
 These apply to the `sources/wine` subtree of the
@@ -106,10 +146,14 @@ patches above:
 - when the game moves or resizes its window in fullscreen, the driver answers
   with the fullscreen frame, so the pointer, the communication wheel and menu
   clicks stay lined up with what is drawn;
-- the fullscreen canvas takes 1080p, 1440p and 4K in 16:10 and 16:9 (up to
-  3840 × 2400), and each display lists those of them that fit it, so the game
-  can choose them on a monitor that lacks the mode; setting the display itself
-  to one still fails, and the canvas never changes the display's mode;
+- the fullscreen canvas takes 720p, 900p, 4:3 (`1280×960`, `1440×1080`,
+  `1600×1200`), 1080p, 1440p and 4K in 16:10 and 16:9 (up to 3840 × 2400), and
+  each display lists those of them that fit it, so the game can choose them on
+  a monitor that lacks the mode; setting the display itself to one still fails,
+  and the canvas never changes the display's mode;
+- exiting fullscreen restores `contentView` bounds and client frame to the
+  current physical window frame instead of a stale pre-fullscreen rect,
+  preventing top-left-quarter rendering when switching Fullscreen -> Borderless;
 - it also takes any larger resolution that fits inside a display, such as an
   ultrawide or 5K monitor's own size (5120 × 2160, 5120 × 2880), which the game
   offers in its Video settings; the game had drawn those inside a 16:9 frame
@@ -124,6 +168,20 @@ patches above:
   no longer crashes the game when it takes a screenshot. No pixels are read;
   without the variable the call fails as before.
 `WINEMAC_INPUT_STATS` writes an input report (off unless set).
+
+`wine-coreaudio-underrun.patch`: replaces the periodic timer sleep in
+`winecoreaudio.drv` with an event-driven `dispatch_semaphore_t` woken directly
+from CoreAudio's real-time render (`ca_render_cb`) and capture (`ca_capture_cb`)
+callbacks, raises `unix_timer_loop` to `QOS_CLASS_USER_INTERACTIVE` so shader
+compiler threads cannot starve audio or voice-chat wakeups during gunfights,
+scales shared output/input ring buffers to `4×` the hardware I/O quantum
+(adjusted for 88.2/96 kHz DACs), moves `silence_buffer` `memset` outside
+`os_unfair_lock`, allocates capture `cap_buffer`/`wrap_buffer` before
+`AudioOutputUnitStart` (fixing a startup race/divide-by-zero), sizes
+`cap_bufsize_frames >= max(1024, resamp_period) * 6` (fixing silent 20 ms
+WASAPI microphone capture deadlocks), lowers `capture_resample` threshold to
+`1×` period when hardware and stream sample rates match, and fixes capture
+ring overflow wraparound (`WINECOREAUDIO_LEGACY_TIMING=1` restores upstream).
 
 Menus, Battle.net and every other program keep the standard behavior.
 

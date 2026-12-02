@@ -33,6 +33,8 @@ enum Brand {
     /// Who makes MacVolvo: shown in About.
     static let author="@haeli05"
     static let authorPage=URL(string:"https://github.com/haeli05")!
+    static let sponsor=URL(string:"https://github.com/sponsors/haeli05")!
+    static let ethAddress="0xF9E02474ae3A1615Aa64B4Ce6B1e9fdA0196358e"
     /// The project MacVolvo is built on.
     static let upstream=URL(string:"https://github.com/AsherJN/recall")!
 }

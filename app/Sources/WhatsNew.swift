@@ -1,14 +1,14 @@
 // Offline release notes, also available from Help.
 enum WhatsNew {
-    static let version="1.2"
+    static let version="1.3"
     static let items:[(symbol:String, title:String, detail:String)]=[
-        ("bolt.circle.fill","DXMT constant-buffer suballocation (#204)",
-         "Suballocates small DEFAULT constant-buffer updates from a shared page via direct memcpy instead of creating a new Metal buffer per rename (opt-out via DXMT_DEFAULT_CB_SUBALLOC=0)."),
-        ("speaker.wave.3.fill","48 kHz & 96 kHz audio crackling fix",
-         "Sizes shared CoreAudio render buffers to at least 3× the hardware IO buffer and phase-locks Wine's WASAPI timer to CoreAudio's render callback, fixing static on 48 kHz headphones and 96 kHz outputs."),
-        ("display.trianglebadge.exclamationmark","Deadlock black-screen fix & 2,000 Hz mouse aim",
-         "Fixes remaining winemac display-lock self-deadlocks during fullscreen launch, unlocks raw mouse event posting to avoid SetCursorPos contention, raises raw delivery to 2,000 Hz, and clears stale sub-pixel aim remainders."),
-        ("hare.fill","Faster launches & per-game shader caches",
-         "51× faster Steam VDF sync, native in-process session checks, skipped redundant Wine registry cold-starts, parallel mmap runtime verification, 250 ms readiness polling, and separate CS2/Deadlock pipeline caches."),
+        ("bolt.circle.fill","CS2 & Deadlock combat frame-pacing & DXMT speedups",
+         "Adds Mode 3 gunfight fast backoff, 16/64 KB buffer suballocation slabs, single-parse shader IR with background Compute/PS prep, 1,024-entry pipeline cache, L1 PSO caches, bound-slot dirty tracking, and winemetal UseResource batching."),
+        ("mic.fill","Deadlock audio flicker fix & reliable voice chat",
+         "Fixes the 512-vs-480-frame WASAPI catch-up wakeup drift causing Deadlock audio flickering, raises audio timing to QOS_CLASS_USER_INTERACTIVE, and fixes four winecoreaudio microphone capture bugs (20 ms silent capture deadlock, startup race, capture wakeups, and ring wraparound)."),
+        ("display.and.arrow.down","Deadlock UI click alignment & 4:3 / 720p modes",
+         "Refcounts shared Metal views across replacement swapchains, syncs Win32 client rects on fullscreen resize so Panorama clicks stay aligned, fixes Fullscreen to Borderless top-left-quarter bounds, and adds 720p/900p and 4:3 canvas modes."),
+        ("hare.fill","Reboot-persistent shader caches & zero background polling",
+         "Preserves per-game MTLBinaryArchive caches across macOS reboots and upgrades, scales shaderCompilerThreads per CPU core count for CS2 and Deadlock, and stops launcher background polling during gameplay."),
     ]
 }

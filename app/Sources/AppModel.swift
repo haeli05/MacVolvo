@@ -726,7 +726,7 @@ final class AppModel {
     /// The Play screen's list of installed games, read again from the worker: Steam
     /// installs games while this app is open (on activation, and every 15 s while shown).
     func refreshGames() {
-        guard !isPreview && !busy && screen == .ready else { return }
+        guard !isPreview && !busy && screen == .ready && NSApp.isActive && installedGames.count < Game.allCases.count else { return }
         Task { try? await refresh() }
     }
     func syncSession() {

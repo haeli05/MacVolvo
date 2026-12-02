@@ -99,6 +99,50 @@ struct AuthorLink:View {
         }.buttonStyle(.plain).pointerStyle(.link).help("haeli05 on GitHub")
     }
 }
+struct SponsorLink:View {
+    var compact=false
+    var body:some View {
+        Link(destination:Brand.sponsor) {
+            HStack(spacing:8) {
+                Image(systemName:"heart.fill").font(.system(size:13,weight:.semibold)).foregroundStyle(.pink).accessibilityHidden(true)
+                Text("Sponsor on GitHub").font(LauncherStyle.font(13,.semibold))
+                Image(systemName:"arrow.up.right").font(.system(size:10,weight:.semibold)).accessibilityHidden(true)
+            }.foregroundStyle(.primary).padding(.horizontal,14)
+                .frame(maxWidth:compact ? nil : .infinity,minHeight:compact ? 34 : 40)
+                .background(.primary.opacity(0.08),in:Capsule())
+                .overlay { Capsule().strokeBorder(.primary.opacity(0.14),lineWidth:1) }
+                .contentShape(Capsule())
+        }.buttonStyle(.plain).accessibilityLabel("Sponsor \(Brand.name) on GitHub")
+            .help("Support \(Brand.name) via GitHub Sponsors")
+    }
+}
+struct SupportPanel:View {
+    @State private var copied=false
+    var body:some View {
+        LauncherPanel {
+            VStack(alignment:.leading,spacing:10) {
+                HStack {
+                    Text("Support \(Brand.name)").font(LauncherStyle.font(15,.semibold)).accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    SponsorLink(compact:true)
+                }
+                Text("If \(Brand.name) saves you time, you can support development via GitHub Sponsors or any ETH / EVM token:")
+                    .font(LauncherStyle.font(12.5)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                HStack(spacing:8) {
+                    Text(Brand.ethAddress).font(.system(size:11.5,weight:.medium,design:.monospaced))
+                        .foregroundStyle(.secondary).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength:4)
+                    Button(copied ? "Copied" : "Copy ETH") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(Brand.ethAddress,forType:.string)
+                        copied=true
+                    }.buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small)
+                        .help("Copy ETH / EVM donation address to clipboard")
+                }
+            }
+        }
+    }
+}
 /// The project MacVolvo is built on, credited in About.
 struct UpstreamLink:View {
     var body:some View {
