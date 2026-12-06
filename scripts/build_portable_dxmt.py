@@ -73,6 +73,12 @@ def build(work,tools,jobs,signing=SIGNING):
     check=subprocess.run(['git','apply','--check',str(cs2_combat)],cwd=source,capture_output=True)
     if check.returncode==0:run('git','apply',cs2_combat,cwd=source)
     else:run('git','apply','--reverse','--check',cs2_combat,cwd=source)
+    # Cross-game unified-memory, TBDR, & encoder performance optimizations (CS2 + Deadlock).
+    unified_perf=ROOT/'patches/dxmt-unified-memory-and-encoder-perf.patch'
+    if hashlib.sha256(unified_perf.read_bytes()).hexdigest()!='b3b38d317707959bc386466750771af014d33e406805c03154a5ebd51860e155':raise ValueError('Unified-memory & encoder perf patch changed')
+    check=subprocess.run(['git','apply','--check',str(unified_perf)],cwd=source,capture_output=True)
+    if check.returncode==0:run('git','apply',unified_perf,cwd=source)
+    else:run('git','apply','--reverse','--check',unified_perf,cwd=source)
     wrapper=source/'portable_metal.py'
     shutil.copy2(ROOT/'scripts/portable_metal.py',wrapper);wrapper.chmod(0o755)
     env=os.environ.copy();env.pop('DESTDIR',None)
@@ -96,6 +102,7 @@ def build(work,tools,jobs,signing=SIGNING):
         'patch_sha256':hashlib.sha256(patch.read_bytes()).hexdigest(),'files':files,
         'performance_patch_sha256':hashlib.sha256(performance.read_bytes()).hexdigest(),
         'metalfx_patch_sha256':hashlib.sha256(metalfx.read_bytes()).hexdigest(),'nvapi':NVAPI,
+        'unified_perf_patch_sha256':hashlib.sha256(unified_perf.read_bytes()).hexdigest(),
         'nvngx_certificate_sha256':hashlib.sha256((signing/sign_pe.LEAF).read_bytes()).hexdigest(),
         'portable_metal_patch_sha256':hashlib.sha256(portable_patch.read_bytes()).hexdigest(),
         'portable_metal_wrapper_sha256':hashlib.sha256(wrapper.read_bytes()).hexdigest(),

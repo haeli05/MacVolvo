@@ -4,6 +4,7 @@ import AppKit
 struct SetupView: View {
     @Bindable var model:AppModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var showLaunchSplash = true
     var body:some View {
         GeometryReader { geometry in
             ScrollView {
@@ -51,6 +52,11 @@ struct SetupView: View {
             }
         }
         .task { model.startup() }
+        .overlay {
+            if showLaunchSplash && !model.isPreview {
+                LaunchSplashOverlay { showLaunchSplash = false }
+            }
+        }
     }
     private var subtitle:String {
         switch model.screen {

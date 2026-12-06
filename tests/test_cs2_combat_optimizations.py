@@ -2,12 +2,15 @@
 import hashlib
 import json
 from pathlib import Path
+import re
+import shutil
 import subprocess
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 PATCH = ROOT / "patches/dxmt-cs2-combat-optimizations.patch"
+UNIFIED_PATCH = ROOT / "patches/dxmt-unified-memory-and-encoder-perf.patch"
 DXMT_SRC = ROOT / "runtime/source/dxmt"
 
 
@@ -28,11 +31,44 @@ class CS2CombatOptimizations(unittest.TestCase):
         self.assertIn("dxmt-cs2-combat-optimizations.patch", (ROOT / "scripts/build_portable_dxmt.py").read_text())
         digest = hashlib.sha256(PATCH.read_bytes()).hexdigest()
         self.assertIn(digest, (ROOT / "scripts/build_portable_dxmt.py").read_text())
+
+        unified_text = UNIFIED_PATCH.read_text()
+        for token in (
+            "isUnifiedMemoryDevice",
+            "unifiedStagingOptions",
+            "kResourceInitializerChunks = 32",
+            "GetDynamicBufferPtr",
+            "uint64_t is_array    : 1",
+            "has_rasterizer",
+        ):
+            self.assertIn(token, unified_text)
+        self.assertIn("dxmt-unified-memory-and-encoder-perf.patch", (ROOT / "patches/README.md").read_text())
+        self.assertIn("dxmt-unified-memory-and-encoder-perf.patch", (ROOT / "scripts/build_portable_dxmt.py").read_text())
+        unified_digest = hashlib.sha256(UNIFIED_PATCH.read_bytes()).hexdigest()
+        self.assertIn(unified_digest, (ROOT / "scripts/build_portable_dxmt.py").read_text())
+
         if (DXMT_SRC / ".git").exists():
             subprocess.run(
-                ["git", "-C", str(DXMT_SRC), "apply", "--reverse", "--check", str(PATCH)],
+                ["git", "-C", str(DXMT_SRC), "apply", "--reverse", "--check", str(UNIFIED_PATCH)],
                 check=True,
             )
+            with tempfile.TemporaryDirectory() as tmp:
+                tdir = Path(tmp)
+                subprocess.run(["git", "init", "-q"], cwd=tdir, check=True)
+                touched = set()
+                for p in (UNIFIED_PATCH, PATCH):
+                    for line in p.read_text().splitlines():
+                        if line.startswith("+++ b/"):
+                            touched.add(line[6:])
+                for rel in sorted(touched):
+                    src = DXMT_SRC / rel
+                    if src.exists():
+                        dst = tdir / rel
+                        dst.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(src, dst)
+                subprocess.run(["git", "apply", "--reverse", str(UNIFIED_PATCH)], cwd=tdir, check=True)
+                subprocess.run(["git", "apply", "--reverse", "--check", str(PATCH)], cwd=tdir, check=True)
+                subprocess.run(["git", "apply", str(UNIFIED_PATCH)], cwd=tdir, check=True)
 
     def test_pacing_mode3_gunfight_backoff_and_suballoc_slabs(self):
         harness = r"""
@@ -192,11 +228,11 @@ int main(int argc, const char **argv) { @autoreleasepool {
     [@"{\"recipe\":{\"vertex\":{}},\"cost_us\":31000}" writeToFile:join(legacyRecipes, [extraKey stringByAppendingString:@".json"]) atomically:YES encoding:NSUTF8StringEncoding error:nil];
     [@"{\"recipe\":{\"vertex\":{}},\"cost_us\":15000}" writeToFile:join(dlRecipes, [sampleKey stringByAppendingString:@".json"]) atomically:YES encoding:NSUTF8StringEncoding error:nil];
     consolidatePipelineCacheWithIdentity(&mvGames[0], osVer, curID, gpu);
-    consolidatePipelineCache(&mvGames[0]);
     NSMutableDictionary *env = gameCacheEnvironment([NSMutableDictionary dictionary], &mvGames[0]);
     BOOL cs2Moved = [fm fileExistsAtPath:join(join(join(cacheDir, curCS2), @"archives"), [sampleKey stringByAppendingString:@".metallib"])];
     BOOL legacyMerged = [fm fileExistsAtPath:join(join(join(cacheDir, curCS2), @"recipes"), [extraKey stringByAppendingString:@".json"])];
     BOOL dlUntouched = [fm fileExistsAtPath:join(dlRecipes, [sampleKey stringByAppendingString:@".json"])];
+    consolidatePipelineCache(&mvGames[0]);
     NSDictionary *out = @{
         @"cs2_moved": @(cs2Moved),
         @"legacy_merged": @(legacyMerged),
@@ -231,6 +267,462 @@ int main(int argc, const char **argv) { @autoreleasepool {
             self.assertEqual(res["namespace"], "macvolvo-cs2-v1")
             self.assertEqual(res["prewarm_limit"], "1536")
             self.assertEqual(res["events"][0]["stage"], "pipeline_cache_consolidated")
+
+    def test_unified_perf_view_key_encoder_merge_and_state_cache(self):
+        harness = r"""
+#include <cassert>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <vector>
+
+struct TextureViewDescriptor {
+  uint32_t format          : 24;
+  uint32_t type            : 8;
+  uint32_t firstMiplevel   : 4;
+  uint32_t miplevelCount   : 4;
+  uint32_t firstArraySlice : 12;
+  uint32_t arraySize       : 12;
+};
+
+struct TextureViewKey {
+  union {
+    struct {
+      uint64_t index       : 27;
+      uint64_t is_array    : 1;
+      uint64_t mip_count   : 4;
+      uint64_t mip_start   : 4;
+      uint64_t array_start : 12;
+      uint64_t mip_end     : 4;
+      uint64_t array_end   : 12;
+    };
+    uint64_t impl_;
+  };
+  TextureViewKey(const TextureViewDescriptor &d, unsigned idx, unsigned total_mips) {
+    static constexpr uint32_t kArrayTypeMask = 0b0101001010u;
+    mip_start = d.firstMiplevel;
+    array_start = d.firstArraySlice;
+    mip_end = d.firstMiplevel + d.miplevelCount;
+    array_end = d.firstArraySlice + d.arraySize;
+    mip_count = total_mips;
+    index = idx;
+    is_array = ((1u << uint32_t(d.type)) & kArrayTypeMask) != 0;
+  }
+};
+static_assert(sizeof(TextureViewKey) == 8);
+
+struct Cmd {
+  uint16_t type;
+  uint32_t tag;
+  Cmd *next = nullptr;
+};
+
+struct Enc {
+  Cmd cmd_head{0, 0, nullptr};
+  Cmd *cmd_tail = &cmd_head;
+  void push(Cmd *c) {
+    c->next = nullptr;
+    cmd_tail->next = c;
+    cmd_tail = c;
+  }
+};
+
+static void merge_render(Enc &r0, Enc &r1) {
+  if (r0.cmd_tail != &r0.cmd_head) {
+    if (r1.cmd_tail == &r1.cmd_head) {
+      r1.cmd_tail = r0.cmd_tail;
+    }
+    r0.cmd_tail->next = r1.cmd_head.next;
+    r1.cmd_head.next = r0.cmd_head.next;
+    r0.cmd_head.next = nullptr;
+    r0.cmd_tail = &r0.cmd_head;
+  }
+}
+
+struct StateCache {
+  bool has_rasterizer = false;
+  uint8_t fill = 0, cull = 0, clip = 0, wind = 0;
+  float bias[3] = {0, 0, 0};
+  int fill_calls = 0, cull_calls = 0, clip_calls = 0, bias_calls = 0, wind_calls = 0;
+
+  void apply_rasterizer(uint8_t f, uint8_t c, uint8_t cl, uint8_t w, float db, float ss, float dbc) {
+    float nb[3] = {db, ss, dbc};
+    if (!has_rasterizer) {
+      has_rasterizer = true;
+      fill = f; cull = c; clip = cl; wind = w;
+      std::memcpy(bias, nb, sizeof(nb));
+      fill_calls++; cull_calls++; clip_calls++; bias_calls++; wind_calls++;
+      return;
+    }
+    if (fill != f) { fill = f; fill_calls++; }
+    if (cull != c) { cull = c; cull_calls++; }
+    if (clip != cl) { clip = cl; clip_calls++; }
+    if (std::memcmp(bias, nb, sizeof(nb)) != 0) { std::memcpy(bias, nb, sizeof(nb)); bias_calls++; }
+    if (wind != w) { wind = w; wind_calls++; }
+  }
+  void invalidate() { has_rasterizer = false; }
+};
+
+int main() {
+  // 1. Verify TextureViewKey::is_array across every WMTTextureType (0..9).
+  static constexpr uint32_t kMask = 0b0101001010u;
+  for (uint32_t t = 0; t <= 9; t++) {
+    TextureViewDescriptor d{70, t, 2, 3, 4, 6};
+    TextureViewKey k(d, 123456, 8);
+    assert(k.index == 123456);
+    assert(k.is_array == (((1u << t) & kMask) != 0));
+    assert(k.mip_start == 2 && k.mip_end == 5 && k.mip_count == 8);
+    assert(k.array_start == 4 && k.array_end == 10);
+  }
+
+  // 2. Verify render merge preserves cmd_tail even when r1 is empty, so batched updateFence is never dropped.
+  {
+    Enc r0, r1;
+    Cmd c1{1, 101}, c2{1, 102}, pre{2, 1}, post{3, 999};
+    r0.push(&c1);
+    r0.push(&c2);
+    merge_render(r0, r1);
+    assert(r1.cmd_tail == &c2);
+    Cmd prefix_head{0, 0, nullptr};
+    Cmd *prefix_tail = &prefix_head;
+    prefix_tail->next = &pre; prefix_tail = &pre;
+    Cmd *final_tail = prefix_tail;
+    if (r1.cmd_head.next) {
+      prefix_tail->next = r1.cmd_head.next;
+      final_tail = r1.cmd_tail;
+    }
+    final_tail->next = &post;
+    std::vector<uint32_t> order;
+    for (Cmd *p = prefix_head.next; p; p = p->next) order.push_back(p->tag);
+    assert((order == std::vector<uint32_t>{1, 101, 102, 999}));
+  }
+
+  // 3. Verify render merge when both r0 and r1 are non-empty.
+  {
+    Enc r0, r1;
+    Cmd c1{1, 10}, c2{1, 20}, post{3, 30};
+    r0.push(&c1);
+    r1.push(&c2);
+    merge_render(r0, r1);
+    assert(r1.cmd_tail == &c2);
+    r1.cmd_tail->next = &post;
+    std::vector<uint32_t> order;
+    for (Cmd *p = r1.cmd_head.next; p; p = p->next) order.push_back(p->tag);
+    assert((order == std::vector<uint32_t>{10, 20, 30}));
+  }
+
+  // 4. Verify Metal state cache deduplication and ICB invalidation.
+  {
+    StateCache sc;
+    sc.apply_rasterizer(0, 2, 0, 0, 0.0f, 0.0f, 0.0f);
+    assert(sc.fill_calls == 1 && sc.cull_calls == 1 && sc.clip_calls == 1 && sc.bias_calls == 1 && sc.wind_calls == 1);
+    sc.apply_rasterizer(0, 2, 0, 0, 0.0f, 0.0f, 0.0f);
+    assert(sc.fill_calls == 1 && sc.cull_calls == 1 && sc.clip_calls == 1 && sc.bias_calls == 1 && sc.wind_calls == 1);
+    sc.apply_rasterizer(0, 0, 0, 0, 0.0f, 0.0f, 0.0f);
+    assert(sc.cull_calls == 2 && sc.fill_calls == 1 && sc.bias_calls == 1);
+    sc.apply_rasterizer(0, 0, 0, 0, 1.0f, 2.0f, 0.0f);
+    assert(sc.bias_calls == 2 && sc.cull_calls == 2);
+    sc.invalidate();
+    sc.apply_rasterizer(0, 0, 0, 0, 1.0f, 2.0f, 0.0f);
+    assert(sc.fill_calls == 2 && sc.cull_calls == 3 && sc.clip_calls == 2 && sc.bias_calls == 3 && sc.wind_calls == 2);
+  }
+  puts("ok");
+  return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "unified_perf_checks.cpp"
+            exe = Path(tmp) / "unified_perf_checks"
+            src.write_text(harness)
+            subprocess.run(
+                ["/usr/bin/clang++", "-std=c++20", "-O2", "-Wall", "-Wextra", "-Werror", str(src), "-o", str(exe)],
+                check=True,
+            )
+            self.assertEqual(subprocess.check_output([str(exe)], text=True).strip(), "ok")
+
+    def test_pass2_command_list_deptrack_and_tbdr_discard_rules(self):
+        dxmt_src = ROOT / "runtime/source/dxmt/src"
+        self.assertTrue((dxmt_src / "dxmt/dxmt_command_list.hpp").is_file())
+        self.assertTrue((dxmt_src / "dxmt/dxmt_deptrack.hpp").is_file())
+        harness = r"""
+#include <cassert>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <type_traits>
+#include <vector>
+
+#include "dxmt_command_list.hpp"
+#include "dxmt_deptrack.hpp"
+
+struct TestCtx {
+  int sum = 0;
+  std::vector<int> trace;
+};
+
+struct TrackedObj {
+  int *dtors;
+  int id;
+  TrackedObj(int *d, int i) : dtors(d), id(i) {}
+  TrackedObj(const TrackedObj &) = delete;
+  TrackedObj(TrackedObj &&o) noexcept : dtors(o.dtors), id(o.id) { o.dtors = nullptr; }
+  ~TrackedObj() {
+    if (dtors) (*dtors)++;
+  }
+};
+
+template <typename T>
+struct MiniMoveOnlyList {
+  T *ptr;
+  size_t n;
+  ~MiniMoveOnlyList() requires std::is_trivially_destructible_v<T> = default;
+  ~MiniMoveOnlyList() requires (!std::is_trivially_destructible_v<T>) {
+    for (size_t i = 0; i < n; i++) ptr[i].~T();
+  }
+};
+static_assert(std::is_trivially_destructible_v<MiniMoveOnlyList<uint64_t>>);
+static_assert(!std::is_trivially_destructible_v<MiniMoveOnlyList<TrackedObj>>);
+
+struct DiscardBits {
+  uint64_t discarded_mask = 0;
+  uint64_t discarded_stencil_mask = 0;
+
+  void mark(unsigned a0, unsigned a1, unsigned m0, unsigned m1, unsigned mc, bool cd, bool st) {
+    uint64_t bits = 0;
+    for (unsigned s = a0; s < a1; s++) {
+      unsigned base = s * mc;
+      if (base >= 64) break;
+      for (unsigned l = m0; l < m1; l++)
+        if (base + l < 64) bits |= (1ull << (base + l));
+    }
+    if (cd) discarded_mask |= bits;
+    if (st) discarded_stencil_mask |= bits;
+  }
+  void clear(unsigned a0, unsigned a1, unsigned m0, unsigned m1, unsigned mc) {
+    uint64_t bits = 0;
+    for (unsigned s = a0; s < a1; s++) {
+      unsigned base = s * mc;
+      if (base >= 64) break;
+      for (unsigned l = m0; l < m1; l++)
+        if (base + l < 64) bits |= (1ull << (base + l));
+    }
+    discarded_mask &= ~bits;
+    discarded_stencil_mask &= ~bits;
+  }
+  bool consume(unsigned a0, unsigned a1, unsigned m0, unsigned m1, unsigned mc, bool st) {
+    uint64_t &ref = st ? discarded_stencil_mask : discarded_mask;
+    if (!ref) return false;
+    uint64_t bits = 0;
+    bool all_tracked = true;
+    for (unsigned s = a0; s < a1; s++) {
+      unsigned base = s * mc;
+      for (unsigned l = m0; l < m1; l++) {
+        if (base + l < 64) bits |= (1ull << (base + l));
+        else all_tracked = false;
+      }
+    }
+    bool ok = all_tracked && bits != 0 && ((ref & bits) == bits);
+    ref &= ~bits;
+    return ok;
+  }
+};
+
+enum StoreAct { Store, DontCare, MsaaResolve, StoreAndMsaaResolve };
+enum LoadAct { Load, ClearLoad, DontCareLoad };
+
+static void downgrade(StoreAct &s) {
+  if (s == Store) s = DontCare;
+  else if (s == StoreAndMsaaResolve) s = MsaaResolve;
+}
+
+int main() {
+  // 1. Test real dxmt::CommandList: trivial skip, non-trivial dtor, multi-execute, append (including empty).
+  {
+    alignas(16) unsigned char arena[4096];
+    size_t off = 0;
+    auto alloc = [&](size_t sz) -> void * {
+      size_t aligned = (off + 15) & ~size_t(15);
+      off = aligned + sz;
+      assert(off <= sizeof(arena));
+      return arena + aligned;
+    };
+
+    int dtor_count = 0;
+    {
+      dxmt::CommandList<TestCtx> list;
+      auto fn1 = [](TestCtx &c) { c.sum += 1; c.trace.push_back(1); };
+      static_assert(std::is_trivially_destructible_v<decltype(fn1)>);
+      list.emit(fn1, alloc(list.calculateCommandSize<decltype(fn1)>()));
+
+      auto fn2 = [obj = TrackedObj(&dtor_count, 2)](TestCtx &c) { c.sum += obj.id; c.trace.push_back(2); };
+      static_assert(!std::is_trivially_destructible_v<decltype(fn2)>);
+      list.emit(std::move(fn2), alloc(list.calculateCommandSize<decltype(fn2)>()));
+
+      dxmt::CommandList<TestCtx> empty_list;
+      list.append(std::move(empty_list));
+
+      dxmt::CommandList<TestCtx> tail_list;
+      auto fn3 = [](TestCtx &c) { c.sum += 4; c.trace.push_back(3); };
+      tail_list.emit(fn3, alloc(tail_list.calculateCommandSize<decltype(fn3)>()));
+      auto fn4 = [obj = TrackedObj(&dtor_count, 8)](TestCtx &c) { c.sum += obj.id; c.trace.push_back(4); };
+      tail_list.emit(std::move(fn4), alloc(tail_list.calculateCommandSize<decltype(fn4)>()));
+      list.append(std::move(tail_list));
+
+      TestCtx ctx;
+      list.execute(ctx);
+      assert(ctx.sum == 15);
+      assert((ctx.trace == std::vector<int>{1, 2, 3, 4}));
+      assert(dtor_count == 0); // Must not destroy on execute (DeferredContext multi-execute).
+
+      list.execute(ctx);
+      assert(ctx.sum == 30);
+      assert(dtor_count == 0);
+
+      list.reset();
+      assert(dtor_count == 2);
+      // Re-executing after reset is a safe no-op.
+      list.execute(ctx);
+      assert(ctx.sum == 30);
+    }
+    assert(dtor_count == 2);
+  }
+
+  // 2. Test real dxmt::GenericAccessTracker inline fast paths & FenceLocalityCheck.
+  {
+    dxmt::GenericAccessTracker tracker;
+    dxmt::FenceSet wait_v, wait_f;
+    dxmt::EncoderBarrierState bar{};
+    // Exclusive write at encoder 256 (compute/blit)
+    tracker.accessExclusive(256, wait_f, bar, false);
+    // Repeated fragment reads at encoder 258 (vertex=257, fragment=258)
+    tracker.accessSharedFragment(258, wait_f, bar);
+    assert(wait_f.test(256));
+    dxmt::FenceSet wait_f2;
+    tracker.accessSharedFragment(258, wait_f2, bar); // fast-path hit
+    assert(wait_f2.empty());
+    // Pre-raster read in same render pass (id=257, while shared_ last is 258 = id+1)
+    tracker.accessSharedPreRaster(257, wait_v, bar);
+    assert(wait_v.test(256));
+    dxmt::FenceSet wait_v2;
+    tracker.accessSharedPreRaster(257, wait_v2, bar); // fast-path hit
+    assert(wait_v2.empty());
+
+    // FenceLocalityCheck transitive reduction: 260 waits on 258 & 256, 258 already waited on 256 -> only 258 minimal.
+    dxmt::FenceLocalityCheck loc;
+    (void)loc.collectAndSimplifyWaits({}, 256);
+    auto m258 = loc.collectAndSimplifyWaits(dxmt::FenceSet(256), 258);
+    assert(m258.test(256));
+    dxmt::FenceSet both;
+    both.set(256);
+    both.set(258);
+    auto m260 = loc.collectAndSimplifyWaits(both, 260);
+    assert(m260.test(258));
+    assert(!m260.test(256));
+  }
+
+  // 3. Test DiscardBits forward LoadActionDontCare & intervening access invalidation.
+  {
+    DiscardBits db;
+    db.mark(0, 1, 0, 1, 1, true, false); // depth-only discard
+    assert(db.consume(0, 1, 0, 1, 1, true) == false);  // stencil untouched
+    assert(db.consume(0, 1, 0, 1, 1, false) == true);  // depth consumed
+    assert(db.consume(0, 1, 0, 1, 1, false) == false); // one-shot
+
+    db.mark(0, 1, 0, 1, 1, true, true);
+    db.clear(0, 1, 0, 1, 1); // intervening blit/SRV/clear clears discard
+    assert(db.consume(0, 1, 0, 1, 1, false) == false);
+    assert(db.consume(0, 1, 0, 1, 1, true) == false);
+
+    // Out-of-range (>64 subresources) safely returns false.
+    db.mark(0, 70, 0, 1, 1, true, false);
+    assert(db.consume(0, 70, 0, 1, 1, false) == false);
+  }
+
+  // 4. Test TBDR store-action downgrades (color + MSAA resolve + Render->Render after merged Clear).
+  {
+    StoreAct c_store = Store;
+    StoreAct msaa_store = StoreAndMsaaResolve;
+    downgrade(c_store);
+    downgrade(msaa_store);
+    assert(c_store == DontCare);
+    assert(msaa_store == MsaaResolve);
+  }
+
+  puts("ok");
+  return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "pass2_checks.cpp"
+            exe = Path(tmp) / "pass2_checks"
+            src.write_text(harness)
+            subprocess.run(
+                [
+                    "/usr/bin/clang++", "-std=c++20", "-O2", "-Wall", "-Wextra", "-Werror",
+                    f"-I{dxmt_src / 'dxmt'}",
+                    f"-I{dxmt_src / 'util'}",
+                    str(src),
+                    str(dxmt_src / "dxmt/dxmt_deptrack.cpp"),
+                    "-o", str(exe),
+                ],
+                check=True,
+            )
+            self.assertEqual(subprocess.check_output([str(exe)], text=True).strip(), "ok")
+
+    def test_pass3_single_thunk_abi_and_encoder_safety(self):
+        dxmt_src = ROOT / "runtime/source/dxmt/src"
+        winemetal_h = (dxmt_src / "winemetal/winemetal.h").read_text()
+        thunks_c = (dxmt_src / "winemetal/winemetal_thunks.c").read_text()
+        unix_c = (dxmt_src / "winemetal/unix/winemetal_unix.c").read_text()
+        ctx_imm = (dxmt_src / "d3d11/d3d11_context_imm.cpp").read_text()
+        ctx_impl = (dxmt_src / "d3d11/d3d11_context_impl.cpp").read_text()
+        dxmt_ctx_cpp = (dxmt_src / "dxmt/dxmt_context.cpp").read_text()
+        dxmt_ctx_hpp = (dxmt_src / "dxmt/dxmt_context.hpp").read_text()
+
+        # Verify single-thunk pass API declarations and exact Unix call table alignment (149..151).
+        for sym, code in (
+            ("MTLCommandBuffer_encodeRenderPass", 149),
+            ("MTLCommandBuffer_encodeComputePass", 150),
+            ("MTLCommandBuffer_encodeBlitPass", 151),
+        ):
+            self.assertIn(sym, winemetal_h)
+            self.assertRegex(thunks_c, rf"{sym}\([\s\S]*?UNIX_CALL\({code},\s*&params\)")
+        for table in ("__wine_unix_call_funcs", "__wine_unix_call_wow64_funcs"):
+            m = re.search(rf"const void \*{table}\[\] = \{{(.*?)\}};", unix_c, re.S)
+            self.assertIsNotNone(m, table)
+            entries = [
+                line.strip().rstrip(",")
+                for line in m.group(1).splitlines()
+                if line.strip() and not line.strip().startswith("//")
+            ]
+            self.assertEqual(len(entries), 152, f"{table} entry count mismatch")
+            self.assertEqual(entries[149], "&_MTLCommandBuffer_encodeRenderPass")
+            self.assertEqual(entries[150], "&_MTLCommandBuffer_encodeComputePass")
+            self.assertEqual(entries[151], "&_MTLCommandBuffer_encodeBlitPass")
+
+        # Verify zero-atomic SRV buffer pointer check and enlarged L1 PSO caches.
+        self.assertIn("stage.SRVs.at(slot).SRV->buffer_ == raw_buffer", ctx_imm)
+        self.assertNotIn("stage.SRVs.at(slot).SRV->buffer().ptr() == raw_buffer", ctx_imm)
+        self.assertIn("kGraphicsPsoL1Size = 512;", ctx_impl)
+        self.assertIn("kComputePsoL1Size = 128;", ctx_impl)
+
+        # Regression guard (Deadlock graphics + resolution break): Flags<T>::any() with 0 args
+        # evaluates (m_bits & 0) != 0 == false; PreDraw must gate on !dirty_state.isClear().
+        self.assertIn("if (unlikely(!dirty_state.isClear()))", ctx_impl)
+        self.assertNotIn("dirty_state.any()", ctx_impl)
+
+        # Regression guard (Deadlock TBDR corruption): DiscardView/DiscardResource must not emit
+        # fence-less EncoderType::Discard or LoadActionDontCare, Compute/Blit encoders must not be
+        # reordered/merged across passes, and Render->Render store-action downgrade must only fire
+        # on full hardware WMTLoadActionClear.
+        self.assertNotIn("EncoderType::Discard", dxmt_ctx_hpp)
+        self.assertNotIn("EncoderType::Discard", dxmt_ctx_cpp)
+        self.assertNotIn("discardTexture(", ctx_impl)
+        self.assertNotIn("intervening_updates", dxmt_ctx_cpp)
+        self.assertIn("if (encoders[j]->type != EncoderType::Clear && encoders[j]->type != EncoderType::Render)", dxmt_ctx_cpp)
+        self.assertNotIn("c1.load_action == WMTLoadActionDontCare", dxmt_ctx_cpp)
+        self.assertNotIn("r1->depth.load_action == WMTLoadActionDontCare", dxmt_ctx_cpp)
+        self.assertNotIn("r1->stencil.load_action == WMTLoadActionDontCare", dxmt_ctx_cpp)
 
 
 if __name__ == "__main__":

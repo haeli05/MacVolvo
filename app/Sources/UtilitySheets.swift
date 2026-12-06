@@ -423,6 +423,7 @@ struct HelpSheet:View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let questions:[(question:String, answer:String)]=[
         ("How do I install Counter-Strike 2 or Deadlock?","Choose Open Steam and sign in with your Steam account. Find the game in your Library or the Store and click Install. Once it’s installed, choose it on \(Brand.name)’s Play screen."),
+        ("Can I run other Steam games?","Yes, but note it won’t be optimized."),
         ("Why does the game stutter?","First-use shader compilation can cause stutters. Persistent CS2 combat spikes and severe FPS drops are still under investigation; repeated stutters are not necessarily shader compilation."),
         ("How do I play on an external monitor?","Games open on your main display, the one with the menu bar. In System Settings › Displays, select the monitor and set Use as to Main display. Choose each game’s resolution in Settings › Display, then start it through \(Brand.name) to sync Steam Properties. Sizes that exceed the main display are fitted for that launch."),
         ("Which resolution should I choose?","Your display’s own resolution gives the sharpest picture; a smaller one runs faster and is scaled up to fill the screen. Change it in the game’s Video settings, or in Settings › Display, which shows what each size looks like on your main display."),
@@ -561,7 +562,7 @@ struct AboutSheet:View {
             .sheet(isPresented:$licenses) { LicensesSheet() }
     }
 }
-/// The project's own NOTICE and Apache 2.0 license as bundled, and a way to the third-party ones.
+/// The project's own NOTICE and license as bundled, and a way to the third-party ones.
 struct LicensesSheet:View {
     @Environment(\.dismiss) private var dismiss
     private static func bundled(_ name:String,_ type:String)->String {
@@ -573,7 +574,7 @@ struct LicensesSheet:View {
     var body:some View {
         VStack(spacing:24) {
             SheetHero(symbol:"doc.text",title:"Licenses",
-                      subtitle:"\(Brand.name) is open source under the Apache License 2.0. Wine, DXMT and the other components it includes keep their own licenses.")
+                      subtitle:"No copying of \(Brand.name) without a $1,000 USD license fee and attribution (see LICENSE). Upstream Recall (Apache 2.0), Wine, DXMT and the other components it includes keep their own licenses.")
             LauncherPanel {
                 ScrollView {
                     Text(text.isEmpty ? "The license files are missing from this copy of \(Brand.name)." : text)

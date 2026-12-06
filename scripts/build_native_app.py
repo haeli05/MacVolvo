@@ -20,12 +20,12 @@ ROOT=Path(__file__).resolve().parents[1]
 # The bundle and executable name players see; Brand.swift holds the in-app
 # copy. Its own identifier and data folder keep it apart from Recall, which it is built on.
 APP_NAME='MacVolvo'
-APP_BUILD='12'
+APP_BUILD='13'
 # The games' voice chat runs under this app's microphone permission (Microphone.swift); the
 # hardened runtime gives an app signed without the entitlement silence, with no prompt.
 ENTITLEMENTS={'com.apple.security.device.audio-input':True}
 MICROPHONE_USAGE='Voice chat in Counter-Strike 2 and Deadlock uses your microphone.'
-RESOURCES=('Wordmark.png','WordmarkDark.png')
+RESOURCES=('Wordmark.png','WordmarkDark.png','volvo.mp3','gaben.jpg')
 # llvm-mingw (docs/HANDOFF.md) builds the Windows stand-in for Steam's steamwebhelper.exe.
 MINGW_CLANG=ROOT/'runtime/toolchains/llvm-mingw-20261006-ucrt-macos-universal/bin/x86_64-w64-mingw32-clang'
 def run(*args):subprocess.run([str(a) for a in args],check=True)
@@ -70,8 +70,8 @@ def build(output,workspace,runtime_archive,icon=None,identity=None,variant='dxmt
     with tempfile.TemporaryDirectory() as folder:
         run('/usr/bin/tar','-xzf',runtime_archive,'-C',folder,'licenses')
         shutil.copytree(Path(folder)/'licenses',resources/'Licenses')
-    shutil.copy2(ROOT/'licenses/PROJECT-APACHE-2.0',resources/'PROJECT-LICENSE.txt')
-    shutil.copy2(ROOT/'licenses/PROJECT-NOTICE',resources/'NOTICE.txt')
+    shutil.copy2(ROOT/'LICENSE',resources/'PROJECT-LICENSE.txt')
+    shutil.copy2(ROOT/'NOTICE',resources/'NOTICE.txt')
     shutil.copy2(ROOT/'licenses/GITHUB-MARK-NOTICE.txt',resources/'GITHUB-MARK-NOTICE.txt')
     shutil.copy2(ROOT/'licenses/PROJECT-LINKS-NOTICE.txt',resources/'PROJECT-LINKS-NOTICE.txt')
     for name in RESOURCES:

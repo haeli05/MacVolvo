@@ -2,10 +2,10 @@
 
 **Counter-Strike 2 and Deadlock on Apple Silicon.**
 
-A free, open-source Mac launcher built on [Recall](https://github.com/AsherJN/recall).
+A Mac launcher built on [Recall](https://github.com/AsherJN/recall).
 Install Steam, choose your game, and play through Wine and DXMT.
 
-## [⬇ MacVolvo v1.3.1 · DXMT](https://github.com/haeli05/MacVolvo/releases/download/v1.3.1/MacVolvo-1.3.1.dmg) · [⬇ MacVolvo GPTK4](https://github.com/haeli05/MacVolvo/releases/download/v1.0-gptk4-eval.1/MacVolvo-GPTK4-1.0.dmg)
+## [⬇ MacVolvo v1.4 · DXMT](https://github.com/haeli05/MacVolvo/releases/download/v1.4/MacVolvo-1.4.dmg) · [⬇ MacVolvo GPTK4](https://github.com/haeli05/MacVolvo/releases/download/v1.0-gptk4-eval.1/MacVolvo-GPTK4-1.0.dmg)
 
 Both downloads are Developer ID signed, Apple notarized and stapled.
 
@@ -19,11 +19,13 @@ See the [GPTK4 release notes](docs/releases/v1.0-gptk4-eval.1.md).
 [Report a bug](https://github.com/haeli05/MacVolvo/issues) ·
 [Sponsor on GitHub](https://github.com/sponsors/haeli05)
 
-> **v1.3.1.** Fixes Deadlock audio cracking and static (low-water audio wakeups, a soft-knee
-> peak limiter and underrun de-click ramps in `winecoreaudio.so`) and Deadlock lag spikes
-> (no forced present pacing, a 2,048-entry prewarmed pipeline cache and 256 KB buffer slabs),
-> building on all v1.3 CS2/Deadlock DXMT, voice chat, Deadlock display, and shader cache optimizations.
-> Read the [release notes](docs/releases/v1.3.1.md) before downloading.
+> **v1.4.** Cross-game Apple Silicon unified-memory and Metal encoder overhaul in DXMT
+> (`StorageModeShared` staging + direct `memcpy`, 32-chunk upload queue, fused single-thunk
+> Render/Compute/Blit pass submission, direct Obj-C `IMP` + state caching, devirtualized
+> `CommandList`, multi-slot D3D11 binding batching, 512/128 L1 PSO caches, and TBDR
+> `LoadActionClear` store-action downgrades), Deadlock CoreAudio mic/underrun fixes,
+> launch intro splash, FAQ update, and updated license terms.
+> Read the [release notes](docs/releases/v1.4.md) before downloading.
 >
 > **Support MacVolvo:** [GitHub Sponsors](https://github.com/sponsors/haeli05) · ETH / EVM tokens: `0xF9E02474ae3A1615Aa64B4Ce6B1e9fdA0196358e`
 
@@ -104,8 +106,13 @@ MacVolvo is a fork of [Recall](https://github.com/AsherJN/recall), created by Jo
 Nelson. It uses Wine from CodeWeavers' published CrossOver sources, DXMT by Feifan He through
 NerRobDog's fork, and Soju's runtime build recipe.
 
-The original code is licensed under [Apache 2.0](LICENSE). Dependencies and patches keep
-their own licenses; see the [third-party notices](THIRD_PARTY_NOTICES.md) and [NOTICE](NOTICE).
+MacVolvo's original code, modifications, and assets are licensed under the
+[MacVolvo License](LICENSE): **no copying, modification, or redistribution
+without a $1,000 USD license fee and attribution**. Upstream
+[Recall](https://github.com/AsherJN/recall) portions remain under
+[Apache 2.0](licenses/PROJECT-APACHE-2.0); dependencies and patches (including
+Wine and DXMT) keep their own licenses; see the
+[third-party notices](THIRD_PARTY_NOTICES.md) and [NOTICE](NOTICE).
 
 MacVolvo is an independent community project, not affiliated with or endorsed by Valve
 Corporation, Volvo, Blizzard Entertainment, Apple or CodeWeavers. Counter-Strike, Deadlock,

@@ -33,13 +33,13 @@ def inspect_path(name):
         raise ValueError('Excluded/unsafe source path: ' + name)
 
 
-IMAGE_SUFFIXES = ('.png', '.icns', '.jpg', '.jpeg')
+IMAGE_SUFFIXES = ('.png', '.icns', '.jpg', '.jpeg', '.mp3')
 IMAGE_LIMIT = 4 * 1024 * 1024
 
 
 def is_image_asset(name, data):
-    """Reviewed artwork under app/Resources, and the bundled OFL fonts beside their
-    license in app/Resources/Fonts, are the only binary content allowed."""
+    """Reviewed artwork and launch media under app/Resources, and the bundled OFL fonts
+    beside their license in app/Resources/Fonts, are the only binary content allowed."""
     if name.startswith('app/Resources/Fonts/') and name.lower().endswith('.ttf'):
         return len(data) <= IMAGE_LIMIT
     return (name.startswith('app/Resources/') and name.lower().endswith(IMAGE_SUFFIXES)

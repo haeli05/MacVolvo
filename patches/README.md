@@ -101,6 +101,95 @@ disable for A/B comparisons.
   across `ResizeTarget` -> `ResizeBuffers(0, 0, ...)`, and synchronously updates
   Win32 `GetClientRect` so Panorama UI click targets stay aligned.
 
+`dxmt-unified-memory-and-encoder-perf.patch` eliminates cross-game CPU, upload,
+and Wine-to-Metal thunk bottlenecks across Counter-Strike 2 and Deadlock on
+Apple Silicon:
+- Switches `CommandQueue::staging_allocator`, `ResourceInitializer::gpu_command_heap_allocator`,
+  `MTLD3D11CommandList::staging_allocator`, and `Buffer::allocate(GpuManaged)` from
+  deprecated `WMTResourceStorageModeManaged` to `WMTResourceStorageModeShared` on
+  unified-memory GPUs (cached via `isUnifiedMemoryDevice()`), preserving non-owning
+  `[MTLBuffer contents]` in `StagingBufferBlockAllocator::Block::cpu_address` so
+  `UpdateSubresource`, `UpdateTexture`, `CreateBuffer(pInitialData)`,
+  `ResourceInitializer::initWithData`, and `initDepthStencilWithData` copy directly
+  in memory instead of crossing Wine->Unix thunks and calling `didModifyRange:`
+  per call, per strided row, or twice per depth-stencil pixel.
+- Raises `kResourceInitializerChunks` from `2` to `32` so `upload_queue_` does not
+  block inside Metal while holding `ResourceInitializer::mutex_` during multi-chunk
+  frames with concurrent texture streaming (eliminating 10–85 ms `initializer_flush`
+  and `CreateTexture2D` stalls).
+- Collapses per-encoder Wine->Unix thunks in `ArgumentEncodingContext::flushCommands()`
+  and `Presenter::encodeCommands()` by chaining `waitForFence`, buffer bindings,
+  command body, and `updateFence` into a single `encodeCommands()` call per Render,
+  Compute, Blit, Clear, Resolve, and Present encoder (including fixing `r1->cmd_tail`
+  when `checkEncoderRelation` merges a non-empty render pass into an empty one),
+  and removes the redundant nested `MakeAutoreleasePool()` in `SwitchToRenderEncoder`.
+- Packs `is_array` into `TextureViewKey` (`index:27`, `is_array:1`) so
+  `Texture::checkViewUseArray` returns lock-free on the common path instead of
+  taking `dxmt::shared_mutex` for every texture SRV/UAV of every draw call.
+- Caches per-field rasterizer state, blend color, single viewport, and single
+  scissor rect in `winemetal_unix.c::_MTLRenderCommandEncoder_encodeCommands`
+  (invalidated on `ExecuteCommandsInBuffer`), and skips redundant `status()`/`logs()`
+  Unix thunks on successful command buffers in `WaitForFinishThread`.
+- Eliminates per-call `Rc` atomic refcount churn in `encodeConstantBuffers`
+  (`auto &argbuf = cbuf.buffer;`) and in immediate-context `Map`/`Unmap`/
+  `UpdateSubresource1` via non-owning `GetDynamicBufferPtr`, and aligns
+  `incRef`/`decRef` memory ordering (`relaxed`/`acq_rel`) on `Buffer`,
+  `DynamicBuffer`, `DynamicLinearTexture`, `Texture`, `TextureView`,
+  `RenamableTexturePool`, and `StagingResource`.
+- Eliminates Apple Silicon TBDR DRAM load/store traffic:
+  - Fixes `checkEncoderRelation` clobbering `r1->depth.store_action` and
+    `r1->stencil.store_action` when merging two render passes, preserving
+    `WMTStoreActionDontCare` already computed on `r1`.
+  - Extends `StoreActionDontCare` and `StoreAndMultisampleResolve ->
+    MultisampleResolve` downgrades to color attachments before `Clear` AND across
+    `Render -> Render` boundaries when the following pass immediately overwrites
+    matching color/depth/stencil attachments via full-attachment
+    `WMTLoadActionClear` (including clears already absorbed into `r1`).
+  - Switches `Texture::allocate(GpuManaged)` to `WMTResourceStorageModeShared`
+    for non-depth single-sample textures on unified memory, and allocates
+    `DynamicTexture` without `pInitialData` as `GpuPrivate` to enable Apple
+    Silicon lossless texture compression.
+- Eliminates remaining CPU, Rosetta 2, and Wine-to-Metal encoding overhead:
+  - Guards `MTLD3D11SwapChain::UpdateStatistics()` behind `#ifdef DXMT_DEBUG` so
+    Release builds stop running 6+ per-frame `std::format` heap allocations into
+    no-op `HUDState` stubs.
+  - Replaces `CommandList`'s virtual `invoke`/`~CommandBase` dispatch with direct
+    function pointers and a separate intrusive destructor list for non-trivial
+    lambdas (skipping ~80%+ trivial commands in `reset()`), and constrains
+    `~moveonly_list()` with C++20 `requires` so trivial arrays stay trivially
+    destructible.
+  - Inlines `GenericAccessTracker::accessShared`, `accessSharedPreRaster`, and
+    `accessSharedFragment` fast paths in `dxmt_deptrack.hpp` and skips redundant
+    `FenceSet::contains()` checks in `FenceLocalityCheck::collectAndSimplifyWaits`.
+  - Passes already-resolved `BufferAllocation *` / `TextureView &` directly to
+    `makeResident()` in `ArgumentEncodingContext`, combines `encodeConstantBuffers`
+    + `encodeShaderResources` into one `EmitST` when both are dirty, removes the
+    virtual COM `GetDesc()` in `SetConstantBuffer`, fast-skips clean `dirty_state`
+    (and `IsScissorEnabled()`) in `PreDraw`, and emits inline single-viewport and
+    single-scissor commands without `AllocateCommandData`.
+  - Adds single-thunk full-pass submission (`MTLCommandBuffer_encodeRenderPass`,
+    `MTLCommandBuffer_encodeComputePass`, `MTLCommandBuffer_encodeBlitPass`) at
+    Unix call indices 149–151 in `winemetal` (cutting remaining per-pass
+    Wine->Unix thunks in half across Render, Compute, Blit, Clear, Resolve,
+    Present, and MetalFX scaler fence bridges; empty blit passes with no commands
+    or fences skip encoder creation altogether), reuses a thread-local
+    `MTLRenderPassDescriptor` (clearing all strong attachment/buffer references
+    immediately after encoder creation), and caches class-keyed direct Obj-C
+    `IMP`s across hot Render and Compute encoder methods (`set*Buffer*`,
+    `setPSO`, `setDSSO`, `setStencilReferenceValue:`, `useResource*`, `draw*`,
+    `dispatch*`, `waitForFence:`, `updateFence:`, `memoryBarrierWithScope:`,
+    `endEncoding`).
+  - Batches multi-slot `SetConstantBuffer`, `SetShaderResource`, `SetSamplers`,
+    and `SetVertexBuffers` calls into a single `EmitST` (with trivially
+    destructible fast paths for null-unbind / offset-only batches), removes
+    atomic `Rc` churn in `MarkDynamicBufferDirty` (`SRV->buffer_`), `bindSampler`
+    (`Rc &&`), `DynamicBuffer::immediateName()` (`const Rc &`), and `SOSetTargets`
+    (dropping an unused `Rc<Buffer>` capture and guarding redundant null unbinds),
+    enlarges L1 PSO caches (`128 -> 512` graphics, `32 -> 128` compute), and
+    gates unused Release-build `FrameStatistics::compute()` and per-chunk
+    `clock::now()` calls behind `#ifdef DXMT_DEBUG` while preserving frame
+    pacing and telemetry timers.
+
 ## Wine
 
 These apply to the `sources/wine` subtree of the
@@ -183,7 +272,12 @@ shared output/input ring buffers to `4×` the hardware I/O quantum, moves
 race/divide-by-zero), sizes `cap_bufsize_frames >= max(1024, resamp_period) * 6`
 (fixing silent 20 ms WASAPI microphone capture deadlocks), lowers
 `capture_resample` threshold to `1×` period when hardware and stream sample
-rates match, fixes capture ring overflow wraparound, adds a transparent
+rates match, fixes capture ring overflow wraparound in both `ca_capture_cb` and
+`capture_resample` (fixing an upstream missing-modulo bug on `lcl_offs_frames`
+that caused `unix_get_capture_buffer` to underflow `chunk_frames` and hand
+`SDL3.dll` an out-of-bounds pointer on mic buffer stalls), guards
+`capture_resample` against mutating `local_buffer` while `getbuf_last` is
+active, adds allocation-failure guards for capture buffers, adds a transparent
 `IEEE_FLOAT` soft-knee peak limiter (bit-exact below `0.85`, capped at `±0.95`
 for inter-sample peak headroom, opt-out via `WINECOREAUDIO_NO_LIMITER=1`), and
 adds 32-frame underrun de-click fade-out/fade-in ramps to prevent low-frequency

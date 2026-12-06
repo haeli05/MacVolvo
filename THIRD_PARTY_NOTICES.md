@@ -1,10 +1,14 @@
 # Third-party notices and license scope
 
-Original integration code, tests, and documentation contributed to this project
-are offered under the Apache License 2.0 in LICENSE, with the attribution notices
-in NOTICE. Releases through 1.0 were offered under the MIT license. This grant
-covers only original project contributions and does not relicense third-party
-code or material embedded in a patch or generated test fixture.
+Original MacVolvo integration code, modifications, tests, assets, and
+documentation contributed to MacVolvo are governed by the MacVolvo License in
+LICENSE (no copying, modification, or redistribution without a $1,000 USD
+license fee and attribution). Upstream Recall portions remain offered under
+the Apache License 2.0 in `licenses/PROJECT-APACHE-2.0`, with the attribution
+notices in NOTICE (Recall releases through 1.0 were offered under the MIT
+license). This license scope covers only original project contributions and
+does not relicense third-party or LGPL-covered code embedded in a patch or
+generated test fixture.
 
 | Component | Source | Licensing / distribution status |
 |---|---|---|
