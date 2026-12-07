@@ -1,5 +1,5 @@
 diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
-index ce6a702..e9357e1 100644
+index 601273a..0476952 100644
 --- a/dlls/winemac.drv/cocoa_app.m
 +++ b/dlls/winemac.drv/cocoa_app.m
 @@ -69,9 +69,20 @@
@@ -23,7 +23,46 @@ index ce6a702..e9357e1 100644
  
  /* Follows Wine's cursor, as Wine clips it, for placing the pointer when
   * mouselook ends.  Called with mouselook_lock held. */
-@@ -2016,6 +2027,7 @@ - (void) reportInputStats:(NSTimer*)timer
+@@ -108,13 +119,16 @@ static void raw_flush(void)
+ 
+     if (window)
+     {
+-        macdrv_event* event = macdrv_create_event(MOUSE_MOVED_RELATIVE, window);
+-        event->mouse_moved.x = x;
+-        event->mouse_moved.y = y;
+-        event->mouse_moved.time_ms = [[WineApplicationController sharedController] ticksForEventTime:now / 1e9];
+-        [window.queue postEvent:event];
+-        macdrv_release_event(event);
+-        [window release];
++        @autoreleasepool
++        {
++            macdrv_event* event = macdrv_create_event(MOUSE_MOVED_RELATIVE, window);
++            event->mouse_moved.x = x;
++            event->mouse_moved.y = y;
++            event->mouse_moved.time_ms = [[WineApplicationController sharedController] ticksForEventTime:now / 1e9];
++            [window.queue postEvent:event];
++            macdrv_release_event(event);
++            [window release];
++        }
+         raw_pending_x -= x;
+         raw_pending_y -= y;
+         raw_last_post = now;
+@@ -1896,10 +1910,10 @@ - (void) startRawInput
+         if (!mouseClass || !connected || !disconnected)
+             return;
+ 
+-        // At most 2,000 deliveries a second by default: avoids timer jitter on
+-        // 1,000 Hz USB mice and halves coalescing lag on 2–8 kHz mice while
+-        // WineEventQueue still coalesces unread relative moves between frames.
+-        raw_interval = interval && *interval ? strtoull(interval, NULL, 10) * 1000 : 500000;
++        // Deliver every GCMouse report immediately by default: WineEventQueue
++        // coalesces unread relative moves in user space with pipe_signaled, so
++        // 0 avoids dispatch-timer delay on all report rates.
++        raw_interval = interval && *interval ? strtoull(interval, NULL, 10) * 1000 : 0;
+ 
+         attributes = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0);
+         attributes = dispatch_queue_attr_make_with_autorelease_frequency(attributes, DISPATCH_AUTORELEASE_FREQUENCY_WORK_ITEM);
+@@ -2025,6 +2039,7 @@ - (void) reportInputStats:(NSTimer*)timer
  #define TAKE(field) wine.field = __atomic_exchange_n(&macdrv_input_stats.field, 0, __ATOMIC_RELAXED)
          TAKE(moves_delivered); TAKE(deliver_ns); TAKE(setpos_calls); TAKE(setpos_fast); TAKE(setpos_ns);
          TAKE(setpos_max_ns); TAKE(getpos_calls); TAKE(getpos_ns); TAKE(clip_calls);
@@ -31,7 +70,7 @@ index ce6a702..e9357e1 100644
  #undef TAKE
          wine.consumer_tid = macdrv_input_stats.consumer_tid;
          wine.setpos_tid = macdrv_input_stats.setpos_tid;
-@@ -2030,7 +2042,10 @@ - (void) reportInputStats:(NSTimer*)timer
+@@ -2039,7 +2054,10 @@ - (void) reportInputStats:(NSTimer*)timer
          if (!inputStatsFile ||
              !([NSApp isActive] || cocoa_stats.mac_moves || cocoa_stats.clicks || cocoa_stats.warps ||
                cocoa_stats.mouselook_enters || cocoa_stats.mouselook_exits || cocoa_stats.switches ||
@@ -43,7 +82,7 @@ index ce6a702..e9357e1 100644
              return;
  
          fprintf(inputStatsFile,
-@@ -2041,12 +2056,15 @@ - (void) reportInputStats:(NSTimer*)timer
+@@ -2050,12 +2068,15 @@ - (void) reportInputStats:(NSTimer*)timer
                  "\"posted_absolute\":%llu,\"posted_relative\":%llu,\"dropped_after_warp\":%llu,"
                  "\"warps\":%llu,\"warp_us\":%.1f,\"mouselook_moves\":%llu,\"mouselook_posted\":%llu,"
                  "\"mouselook_enters\":%llu,\"mouselook_exits\":%llu,\"clicks\":%llu,\"switches\":%llu,"
@@ -60,7 +99,7 @@ index ce6a702..e9357e1 100644
                  [[NSDate date] timeIntervalSince1970] * 1000, getpid(), mouselook_process,
                  mouselook_allowed ? "true" : "false",
                  __atomic_load_n(&raw_on, __ATOMIC_ACQUIRE) ? "raw" : mouselookWindow ? "mouselook" : "legacy",
-@@ -2058,12 +2076,15 @@ - (void) reportInputStats:(NSTimer*)timer
+@@ -2067,12 +2088,15 @@ - (void) reportInputStats:(NSTimer*)timer
                  cocoa_stats.posted_absolute, cocoa_stats.posted_relative, cocoa_stats.dropped_after_warp,
                  cocoa_stats.warps, cocoa_stats.warp_ns / 1e3, cocoa_stats.mouselook_moves, cocoa_stats.mouselook_posted,
                  cocoa_stats.mouselook_enters, cocoa_stats.mouselook_exits, cocoa_stats.clicks, cocoa_stats.switches,
@@ -77,7 +116,7 @@ index ce6a702..e9357e1 100644
          fflush(inputStatsFile);
          memset(&cocoa_stats, 0, sizeof(cocoa_stats));
      }
-@@ -2895,6 +2916,7 @@ - (void) setupObservations
+@@ -2904,6 +2928,7 @@ - (void) setupObservations
                      usingBlock:^(NSNotification *note){
              if (displaysTemporarilyUncapturedForDialog)
              {
@@ -85,7 +124,7 @@ index ce6a702..e9357e1 100644
                  [self applicationDidBecomeActive:nil];
  
                  displaysTemporarilyUncapturedForDialog = FALSE;
-@@ -3238,6 +3260,7 @@ - (void)applicationDidBecomeActive:(NSNotification *)notification
+@@ -3247,6 +3272,7 @@ - (void)applicationDidBecomeActive:(NSNotification *)notification
          if (beenActive)
              [self unminimizeWindowIfNoneVisible];
          beenActive = TRUE;
@@ -93,7 +132,7 @@ index ce6a702..e9357e1 100644
  
          // If a Wine process terminates abruptly while it has the display captured
          // and switched to a different resolution, Mac OS X will uncapture the
-@@ -3248,8 +3271,15 @@ - (void)applicationDidBecomeActive:(NSNotification *)notification
+@@ -3257,8 +3283,15 @@ - (void)applicationDidBecomeActive:(NSNotification *)notification
          //
          // To solve this, we synthesize a displays-changed event whenever we're
          // activated.  This will provoke a re-synchronization of Wine's notion of
@@ -111,7 +150,7 @@ index ce6a702..e9357e1 100644
  
          // The cursor probably moved while we were inactive.  Accumulated mouse
          // movement deltas are invalidated.  Make sure the next mouse move event
-@@ -3257,11 +3287,13 @@ - (void)applicationDidBecomeActive:(NSNotification *)notification
+@@ -3266,11 +3299,13 @@ - (void)applicationDidBecomeActive:(NSNotification *)notification
          forceNextMouseMoveAbsolute = TRUE;
  
          [self updateMouselook];
@@ -125,7 +164,7 @@ index ce6a702..e9357e1 100644
          [self sendDisplaysChanged:FALSE];
          [self adjustWindowLevels];
  
-@@ -3276,6 +3308,9 @@ - (void)applicationDidResignActive:(NSNotification *)notification
+@@ -3285,6 +3320,9 @@ - (void)applicationDidResignActive:(NSNotification *)notification
          macdrv_event* event;
          WineEventQueue* queue;
  
@@ -135,6 +174,129 @@ index ce6a702..e9357e1 100644
          [self updateMouselook];
          [self invalidateGotFocusEvents];
          [self releasePressedKeys];
+diff --git a/dlls/winemac.drv/cocoa_event.h b/dlls/winemac.drv/cocoa_event.h
+index 7a85db4..91a91bb 100644
+--- a/dlls/winemac.drv/cocoa_event.h
++++ b/dlls/winemac.drv/cocoa_event.h
+@@ -19,6 +19,7 @@
+  */
+ 
+ #import <AppKit/AppKit.h>
++#include <os/lock.h>
+ #include "macdrv_cocoa.h"
+ 
+ 
+@@ -44,6 +45,8 @@ @interface WineEventQueue : NSObject
+ 
+     int             fds[2]; /* Pipe signaling when there are events queued. */
+     int             kq; /* kqueue for waiting in OnMainThread(). */
++    os_unfair_lock  pipe_lock;
++    int             pipe_signaled;
+ 
+     macdrv_event_handler event_handler;
+ 
+diff --git a/dlls/winemac.drv/cocoa_event.m b/dlls/winemac.drv/cocoa_event.m
+index d2c478d..33fc0d6 100644
+--- a/dlls/winemac.drv/cocoa_event.m
++++ b/dlls/winemac.drv/cocoa_event.m
+@@ -116,6 +116,8 @@ - (id) initWithEventHandler:(macdrv_event_handler)handler
+             int rc;
+ 
+             fds[0] = fds[1] = kq = -1;
++            pipe_lock = OS_UNFAIR_LOCK_INIT;
++            pipe_signaled = 0;
+ 
+             event_handler = handler;
+             events = [[NSMutableArray alloc] init];
+@@ -182,29 +184,36 @@ - (void) dealloc
+ 
+     - (void) signalEventAvailable
+     {
+-        char junk = 1;
+-        int rc;
+-
+-        do
++        if (__atomic_load_n(&pipe_signaled, __ATOMIC_ACQUIRE))
++            return;
++        os_unfair_lock_lock(&pipe_lock);
++        if (!pipe_signaled)
+         {
+-            rc = write(fds[1], &junk, 1);
+-        } while (rc < 0 && errno == EINTR);
+-
+-        if (rc < 0 && errno != EAGAIN)
+-            ERR(@"%@: got error writing to event queue signaling pipe: %s\n", self, strerror(errno));
++            char junk = 1;
++            int rc;
++            do
++            {
++                rc = write(fds[1], &junk, 1);
++            } while (rc < 0 && errno == EINTR);
++            if (rc > 0 || (rc < 0 && errno == EAGAIN))
++                __atomic_store_n(&pipe_signaled, 1, __ATOMIC_RELEASE);
++            else if (rc < 0)
++                ERR(@"%@: got error writing to event queue signaling pipe: %s\n", self, strerror(errno));
++        }
++        os_unfair_lock_unlock(&pipe_lock);
+     }
+ 
+     - (void) postEventObject:(MacDrvEvent*)event
+     {
+-        NSIndexSet* indexes;
+         MacDrvEvent* lastEvent;
+ 
+         [eventsLock lock];
+ 
+-        indexes = [events indexesOfObjectsPassingTest:^BOOL(id obj, NSUInteger idx, BOOL *stop){
+-            return ((MacDrvEvent*)obj)->event->deliver <= 0;
+-        }];
+-        [events removeObjectsAtIndexes:indexes];
++        for (NSUInteger i = [events count]; i > 0; i--)
++        {
++            if (((MacDrvEvent*)events[i - 1])->event->deliver <= 0)
++                [events removeObjectAtIndex:i - 1];
++        }
+ 
+         if ((event->event->type == MOUSE_MOVED_RELATIVE ||
+              event->event->type == MOUSE_MOVED_ABSOLUTE) &&
+@@ -268,17 +277,27 @@ - (MacDrvEvent*) getEventMatchingMask:(macdrv_event_mask)mask
+         MacDrvEvent* ret = nil;
+ 
+         /* Clear the pipe which signals there are pending events. */
+-        do
++        if (__atomic_load_n(&pipe_signaled, __ATOMIC_ACQUIRE))
+         {
+-            rc = read(fds[0], buf, sizeof(buf));
+-        } while (rc > 0 || (rc < 0 && errno == EINTR));
+-        if (rc == 0 || (rc < 0 && errno != EAGAIN))
+-        {
+-            if (rc == 0)
+-                ERR(@"%@: event queue signaling pipe unexpectedly closed\n", self);
+-            else
+-                ERR(@"%@: got error reading from event queue signaling pipe: %s\n", self, strerror(errno));
+-            return nil;
++            os_unfair_lock_lock(&pipe_lock);
++            if (pipe_signaled)
++            {
++                do
++                {
++                    rc = read(fds[0], buf, sizeof(buf));
++                } while (rc == (int)sizeof(buf) || (rc < 0 && errno == EINTR));
++                __atomic_store_n(&pipe_signaled, 0, __ATOMIC_RELEASE);
++                if (rc == 0 || (rc < 0 && errno != EAGAIN))
++                {
++                    os_unfair_lock_unlock(&pipe_lock);
++                    if (rc == 0)
++                        ERR(@"%@: event queue signaling pipe unexpectedly closed\n", self);
++                    else
++                        ERR(@"%@: got error reading from event queue signaling pipe: %s\n", self, strerror(errno));
++                    return nil;
++                }
++            }
++            os_unfair_lock_unlock(&pipe_lock);
+         }
+ 
+         [eventsLock lock];
 diff --git a/dlls/winemac.drv/cocoa_v1.h b/dlls/winemac.drv/cocoa_v1.h
 index a58f2f9..bc67bcf 100644
 --- a/dlls/winemac.drv/cocoa_v1.h
@@ -160,7 +322,7 @@ index a58f2f9..bc67bcf 100644
 +void macdrv_v1_canvas_app_activated(void);
 +void macdrv_v1_canvas_deminiaturized(WineWindow *window);
 diff --git a/dlls/winemac.drv/cocoa_v1.m b/dlls/winemac.drv/cocoa_v1.m
-index 6e1afe0..d1e7ad8 100644
+index 6e1afe0..762775a 100644
 --- a/dlls/winemac.drv/cocoa_v1.m
 +++ b/dlls/winemac.drv/cocoa_v1.m
 @@ -29,6 +29,8 @@ @interface OWCanvas : NSObject {
@@ -218,7 +380,10 @@ index 6e1afe0..d1e7ad8 100644
      updateLayers(window, state);
      state->layingOut = NO;
  }
-@@ -342,6 +360,8 @@ void macdrv_v1_canvas_restore(WineWindow *window) {
+@@ -339,9 +357,11 @@ void macdrv_v1_canvas_restore(WineWindow *window) {
+     overlayDetach(window, state);
+     // Cocoa resizes bounds proportionally during the exit animation. Restore
+     // after the final physical frame, otherwise each toggle compounds scaling.
 -    [window.contentView setBounds:state->savedBounds];
 -    [state->client setFrame:state->savedClientFrame];
 +    NSRect contentFrame = window.contentView.frame;
@@ -229,7 +394,10 @@ index 6e1afe0..d1e7ad8 100644
      updateLayers(window, state);
  }
  
-@@ -364,7 +385,9 @@ void macdrv_v1_canvas_transition(WineWindow *window, BOOL entering) {
+@@ -361,10 +381,12 @@ void macdrv_v1_canvas_transition(WineWindow *window, BOOL entering) {
+     if (entering) macdrv_v1_canvas_layout(window);
+     else {
+         overlayDetach(window, state);
 -        [window.contentView setBounds:state->savedBounds];
 -        [state->client setFrame:state->savedClientFrame];
 +        NSRect contentFrame = window.contentView.frame;
@@ -241,7 +409,10 @@ index 6e1afe0..d1e7ad8 100644
      }
      record(window, entering ? "enter_fullscreen" : "exit_fullscreen");
  }
-@@ -420,11 +440,36 @@ static void record(WineWindow *window, const char *event) {
+@@ -417,14 +439,39 @@ void macdrv_v1_canvas_event(macdrv_event *event) {
+     *x = floor(p.x); *y = floor(p.y);
+ }
+ 
 +static void requestTransition(WineWindow *window, OWCanvas *state);
 +
  void macdrv_v1_canvas_focus(WineWindow *window, BOOL focused) {
@@ -278,7 +449,7 @@ index 6e1afe0..d1e7ad8 100644
  /* Explicit bridge registration is per-window and preserves the existing
   * macdrv_functions ABI. Older drivers report unavailable through dlsym. */
  __attribute__((visibility("default"))) unsigned
-@@ -433,8 +472,7 @@ void macdrv_v1_canvas_focus(WineWindow *window, BOOL focused) {
+@@ -433,8 +480,7 @@ void macdrv_v1_canvas_focus(WineWindow *window, BOOL focused) {
      dispatch_block_t configure = ^{
          NSView *view = (NSView *)client_view;
          WineWindow *window = (WineWindow *)macdrv_v1_canvas_owner(view.window);
@@ -288,7 +459,7 @@ index 6e1afe0..d1e7ad8 100644
          OWCanvas *state = canvas(window);
          if (!state) {
              state = [[[OWCanvas alloc] init] autorelease];
-@@ -445,10 +483,15 @@ void macdrv_v1_canvas_focus(WineWindow *window, BOOL focused) {
+@@ -445,10 +491,15 @@ void macdrv_v1_canvas_focus(WineWindow *window, BOOL focused) {
              [state->client release];
              state->client = [view retain];
          }
@@ -304,7 +475,7 @@ index 6e1afe0..d1e7ad8 100644
          record(window, "registered");
          result = 1;
      };
-@@ -457,6 +500,36 @@ void macdrv_v1_canvas_focus(WineWindow *window, BOOL focused) {
+@@ -457,6 +508,36 @@ void macdrv_v1_canvas_focus(WineWindow *window, BOOL focused) {
      return result;
  }
  
@@ -341,7 +512,7 @@ index 6e1afe0..d1e7ad8 100644
  /* Called only through the explicit DXMT bridge. Never changes display modes.
   * Cocoa transitions are asynchronous; requests received during an animation
   * are reconciled by the did-enter/did-exit callbacks, without blocking Wine. */
-@@ -464,11 +537,58 @@ static void requestTransition(WineWindow *window, OWCanvas *state) {
+@@ -464,11 +545,58 @@ static void requestTransition(WineWindow *window, OWCanvas *state) {
      if (state->transitioning) return;
      BOOL actual = (window.styleMask & NSWindowStyleMaskFullScreen) != 0;
      if (actual == state->requested) return;
@@ -400,7 +571,7 @@ index 6e1afe0..d1e7ad8 100644
  void macdrv_v1_canvas_settled(WineWindow *window) {
      OWCanvas *state = canvas(window);
      if (!state) return;
-@@ -496,11 +616,23 @@ void macdrv_v1_canvas_failed(WineWindow *window) {
+@@ -496,11 +624,23 @@ void macdrv_v1_canvas_failed(WineWindow *window) {
          NSView *view = (NSView *)client_view;
          WineWindow *window = (WineWindow *)macdrv_v1_canvas_owner(view.window);
          OWCanvas *state = [window isKindOfClass:WineWindow.class] ? canvas(window) : nil;
@@ -451,9 +622,10 @@ index 23ecd6d..b4520d0 100644
  
  @end
 diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
+index 94fe12a..1998259 100644
 --- a/dlls/winemac.drv/cocoa_window.m
 +++ b/dlls/winemac.drv/cocoa_window.m
-@@ -528,6 +528,16 @@
+@@ -528,6 +528,16 @@ - (void) updateLayer
          if (window.closing)
              return;
  
@@ -470,7 +642,7 @@ diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
          imageRect = layer.bounds;
          imageRect.origin.x *= layer.contentsScale;
          imageRect.origin.y *= layer.contentsScale;
-@@ -1292,7 +1302,11 @@
+@@ -1292,7 +1302,11 @@ - (void) sendResizeStartQuery
          query->type = QUERY_RESIZE_START;
          query->window = (macdrv_window)[self retain];
  
@@ -483,7 +655,7 @@ diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
          macdrv_release_query(query);
      }
  
-@@ -1372,9 +1386,16 @@
+@@ -1372,9 +1386,16 @@ - (void) setMacDrvState:(const struct macdrv_window_state*)state
              }
              else if (!state->minimized && [self isMiniaturized])
              {
@@ -503,7 +675,7 @@ diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
              }
  
              if (discard)
-@@ -2073,7 +2094,8 @@
+@@ -2073,7 +2094,8 @@ - (void) checkTransparency
          {
              self.shapeChangedSinceLastDraw = TRUE;
              [[self contentView] setNeedsDisplay:YES];
@@ -513,12 +685,10 @@ diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
              [self setOpaque:YES];
          }
          else if ([self isOpaque] && self.needsTransparency)
-@@ -2214,6 +2236,53 @@
-         event->window_frame_changed.skip_size_move_loop = skipSizeMove;
-         [queue postEvent:event];
+@@ -2216,6 +2238,53 @@ - (void) postWindowFrameChanged:(NSRect)frame fullscreen:(BOOL)isFullscreen resi
          macdrv_release_event(event);
-+    }
-+
+     }
+ 
 +    /* While the fullscreen canvas is up, native fullscreen owns this window's
 +       frame, and Wine's rectangle for it must stay the canvas frame (the
 +       canvas origin, at the game's resolution) that the fullscreen transition
@@ -564,11 +734,12 @@ diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
 +        }
 +        MACDRV_STAT_ADD(canvas_restores, 1);
 +        [self postCanvasFrame];
-     }
- 
++    }
++
      - (void) updateForCursorClipping
-@@ -3010,13 +3079,17 @@
-     - (NSSize) window:(NSWindow*)window willUseFullScreenContentSize:(NSSize)proposedSize
+     {
+         [self adjustFeaturesForState];
+@@ -3012,12 +3081,16 @@ - (NSSize) window:(NSWindow*)window willUseFullScreenContentSize:(NSSize)propose
      {
          macdrv_query* query;
          NSSize size;
@@ -587,7 +758,7 @@ diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
          macdrv_release_query(query);
  
          size = [self contentMaxSize];
-@@ -3078,6 +3154,7 @@
+@@ -3078,6 +3151,7 @@ - (void)windowDidDeminiaturize:(NSNotification *)notification
  
          [self windowDidResize:notification];
          [self checkWineDisplayLink];
@@ -595,7 +766,7 @@ diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
      }
  
      - (void) windowDidEndLiveResize:(NSNotification *)notification
-@@ -3096,6 +3173,8 @@
+@@ -3096,6 +3170,8 @@ - (void) windowDidEnterFullScreen:(NSNotification*)notification
          enteredFullScreenTime = [[NSProcessInfo processInfo] systemUptime];
          macdrv_v1_canvas_layout(self);
          macdrv_v1_canvas_settled(self);
@@ -604,7 +775,7 @@ diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
          if (pendingOrderOut)
              [self doOrderOut];
      }
-@@ -3280,7 +3359,8 @@
+@@ -3293,7 +3369,8 @@ - (NSSize) windowWillResize:(NSWindow*)sender toSize:(NSSize)frameSize
              query->resize_size.from_left = resizingFromLeft;
              query->resize_size.from_top = resizingFromTop;
  
@@ -614,7 +785,7 @@ diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
              {
                  rect = NSRectFromCGRect(cgrect_mac_from_win(query->resize_size.rect));
                  rect = [self frameRectForContentRect:rect];
-@@ -3324,7 +3404,9 @@
+@@ -3339,7 +3416,9 @@ - (NSRect) windowWillUseStandardFrame:(NSWindow*)window defaultFrame:(NSRect)pro
          query = macdrv_create_query();
          query->type = QUERY_MIN_MAX_INFO;
          query->window = (macdrv_window)[self retain];
@@ -625,7 +796,7 @@ diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
          macdrv_release_query(query);
  
          currentContentRect = [self contentRectForFrameRect:[self frame]];
-@@ -3631,7 +3713,11 @@
+@@ -3631,7 +3710,11 @@ void macdrv_set_cocoa_window_frame(macdrv_window w, const CGRect* new_frame)
      WineWindow* window = (WineWindow*)w;
  
      OnMainThread(^{
@@ -639,7 +810,7 @@ diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
      });
  }
 diff --git a/dlls/winemac.drv/display.c b/dlls/winemac.drv/display.c
-index 2663eb8..0be985b 100644
+index 2663eb8..fab4e1b 100644
 --- a/dlls/winemac.drv/display.c
 +++ b/dlls/winemac.drv/display.c
 @@ -847,6 +847,72 @@ LONG macdrv_ChangeDisplaySettings(LPDEVMODEW displays, LPCWSTR primary_name, HWN
@@ -715,7 +886,7 @@ index 2663eb8..0be985b 100644
  static DEVMODEW *display_get_modes(CGDirectDisplayID display_id, int *modes_count)
  {
      int default_bpp = get_default_bpp(), synth_count = 0, count, i;
-@@ -870,7 +935,8 @@ static DEVMODEW *display_get_modes(CGDirectDisplayID display_id, int *modes_coun
+@@ -870,7 +936,8 @@ static DEVMODEW *display_get_modes(CGDirectDisplayID display_id, int *modes_coun
              modes_has_16bpp = TRUE;
      }
  
@@ -725,7 +896,7 @@ index 2663eb8..0be985b 100644
      {
          CFRelease(modes);
          return NULL;
-@@ -892,6 +958,7 @@ static DEVMODEW *display_get_modes(CGDirectDisplayID display_id, int *modes_coun
+@@ -892,6 +959,7 @@ static DEVMODEW *display_get_modes(CGDirectDisplayID display_id, int *modes_coun
              devmodes[i].dmPelsHeight *= 2;
          }
      }

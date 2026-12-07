@@ -23,6 +23,91 @@ index 0f75d89..f8c3023 100644
  }
  
  static void mach_set_error(kern_return_t mach_error)
+diff --git a/server/msync.c b/server/msync.c
+index eecf9b3..1bf10f2 100644
+--- a/server/msync.c
++++ b/server/msync.c
+@@ -150,7 +150,7 @@ struct tid_node
+     int tid;
+ };
+ 
+-#define MAX_POOL_NODES 0x80000
++#define MAX_POOL_NODES 0x100000
+ 
+ struct node_memory_pool
+ {
+@@ -175,9 +175,15 @@ static void pool_init(void)
+ 
+ static inline struct tid_node *pool_alloc(void)
+ {
++    static int pool_exhausted_warned;
++
+     if (pool->count == 0)
+     {
+-        fprintf( stderr, "msync: warn: node memory pool exhausted\n" );
++        if (!pool_exhausted_warned)
++        {
++            pool_exhausted_warned = 1;
++            fprintf( stderr, "msync: warn: node memory pool exhausted\n" );
++        }
+         return malloc( sizeof(struct tid_node) );
+     }
+     return pool->free_nodes[--pool->count];
+@@ -225,9 +231,12 @@ static inline struct tid_list *get_tid_list( unsigned int shm_idx )
+ 
+ static inline void add_tid( unsigned int shm_idx, int tid )
+ {
+-    struct tid_node *new_node;
++    struct tid_node *new_node, *node;
+     struct tid_list *list = get_tid_list( shm_idx );
+ 
++    for (node = list->head; node; node = node->next)
++        if (node->tid == tid) return;
++
+     new_node = pool_alloc();
+     new_node->tid = tid;
+ 
+@@ -390,7 +399,21 @@ static inline void destroy_all_internal( unsigned int shm_idx )
+ 
+     refcount = __atomic_sub_fetch( &obj->refcount, 1, __ATOMIC_SEQ_CST );
+ 
+-    if (!refcount) last_destroyed_idx = shm_idx;
++    if (!refcount)
++    {
++        last_destroyed_idx = shm_idx;
++        if (shm_idx < tid_map_size)
++        {
++            struct tid_node *current = tid_map[shm_idx].head;
++            tid_map[shm_idx].head = NULL;
++            while (current)
++            {
++                struct tid_node *next = current->next;
++                pool_free( current );
++                current = next;
++            }
++        }
++    }
+ }
+ 
+ /*
+@@ -508,7 +531,7 @@ static void *mach_message_pump( void *args )
+             val = __atomic_load_n( &obj->low, __ATOMIC_SEQ_CST );
+             if ((is_mutex && (val == 0 || val == ~0 || val == tid)) || (!is_mutex && val != 0))
+             {
+-                if (i > 1) unregister_wait( &receive_message, tid, i );
++                if (i > 0) unregister_wait( &receive_message, tid, i );
+                 wake_tid( tid );
+                 break;
+             }
+@@ -623,7 +646,7 @@ void msync_init(void)
+ 
+     MACH_CHECK_ERROR(mach_port_insert_right(mach_task_self(), receive_port, receive_port, MACH_MSG_TYPE_MAKE_SEND), "mach_port_insert_right");
+ 
+-    limits.mpl_qlimit = 50;
++    limits.mpl_qlimit = MACH_PORT_QLIMIT_MAX;
+ 
+     if (getenv("WINEMSYNC_QLIMIT"))
+         limits.mpl_qlimit = atoi(getenv("WINEMSYNC_QLIMIT"));
 diff --git a/server/object.h b/server/object.h
 index 104113a..1dc780b 100644
 --- a/server/object.h
@@ -201,3 +286,48 @@ index 5f6ac5d..528bd53 100644
      if (fchdir( config_dir_fd ) == -1) return;
      for (i = 0; i < save_branch_count; i++)
      {
+diff --git a/server/thread.c b/server/thread.c
+index af1f585..e64f838 100644
+--- a/server/thread.c
++++ b/server/thread.c
+@@ -293,6 +293,17 @@ static int get_mach_importance( int effective_priority )
+     return min + (effective_priority - 1) * range / 14;
+ }
+ 
++static int use_interactive_above_normal_qos(void)
++{
++    static int cached = -1;
++    if (cached < 0)
++    {
++        const char *v = getenv("WINE_LEGACY_ABOVE_NORMAL_QOS");
++        cached = !(v && v[0] == '1' && v[1] == '\0');
++    }
++    return cached;
++}
++
+ static void apply_thread_priority( struct thread *thread )
+ {
+     kern_return_t kr;
+@@ -323,10 +334,21 @@ static void apply_thread_priority( struct thread *thread )
+         latency_qos = LATENCY_QOS_TIER_3;
+         break;
+     case THREAD_PRIORITY_NORMAL: /* THREAD_QOS_LEGACY */
+-    case THREAD_PRIORITY_ABOVE_NORMAL: /* THREAD_QOS_USER_INITIATED */
+         throughput_qos = THROUGHPUT_QOS_TIER_1;
+         latency_qos = LATENCY_QOS_TIER_1;
+         break;
++    case THREAD_PRIORITY_ABOVE_NORMAL: /* THREAD_QOS_USER_INITIATED */
++        if (use_interactive_above_normal_qos())
++        {
++            throughput_qos = THROUGHPUT_QOS_TIER_0;
++            latency_qos = LATENCY_QOS_TIER_0;
++        }
++        else
++        {
++            throughput_qos = THROUGHPUT_QOS_TIER_1;
++            latency_qos = LATENCY_QOS_TIER_1;
++        }
++        break;
+     case THREAD_PRIORITY_HIGHEST: /* THREAD_QOS_USER_INTERACTIVE */
+         throughput_qos = THROUGHPUT_QOS_TIER_0;
+         latency_qos = LATENCY_QOS_TIER_0;

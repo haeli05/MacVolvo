@@ -1,28 +1,39 @@
 MacVolvo License
-Copyright (c) 2026 MacVolvo contributors (https://github.com/haeli05/MacVolvo)
+Copyright (c) 2026 haeli05 (https://github.com/haeli05/MacVolvo)
 All rights reserved.
 
-1. Commercial License Fee and Attribution Required for Copying
-No copying, reproduction, modification, redistribution, sublicensing, or
-creation of derivative works of MacVolvo's original source code, patches,
-scripts, configuration, documentation, packaging, or assets (the "MacVolvo
-Work") is permitted without BOTH:
+1. Commercial Use Strictly Forbidden Without Explicit License and Accreditation
+Any commercial use or commercial exploitation of MacVolvo's original source
+code, runtime optimizations, patches, scripts, configuration, documentation,
+packaging, branding, or assets (collectively, the "MacVolvo Work") — including,
+without limitation, selling, licensing, sublicensing, paid or commercial
+distribution, bundling with commercial software, hardware, or services,
+ad-supported or paywalled distribution, commercial forks or derivative products,
+paid installation or support services, commercial venue or cybercafe
+deployment, or cloud or hosted gaming services — is strictly prohibited unless
+you have obtained BOTH:
 
-  (a) Prior payment of a $1,000 USD license fee to the copyright holder of
-      MacVolvo (contact via https://github.com/haeli05/MacVolvo); AND
-  (b) Clear, prominent attribution to MacVolvo
+  (a) A prior, explicit written commercial license agreement executed directly
+      with haeli05 (contact via https://github.com/haeli05 or
+      https://github.com/haeli05/MacVolvo); AND
+  (b) Clear, prominent accreditation and attribution to haeli05 and MacVolvo
       (https://github.com/haeli05/MacVolvo) in all source code, binary
-      distributions, documentation, and user-facing credits or about screens.
+      distributions, documentation, marketing materials, and user-facing
+      credits or "About" screens, in the manner approved in writing by
+      haeli05.
 
-Any copying, distribution, or derivative use of the MacVolvo Work without
-both payment of the $1,000 USD license fee and required attribution is
-strictly prohibited and constitutes copyright infringement.
+Any commercial use without both an explicit written license and required
+accreditation is strictly forbidden, voids any rights under this License
+immediately, and constitutes copyright infringement.
 
-2. Personal Gameplay Use of Official Releases
-End users may download and run unmodified official MacVolvo release binaries
-published at https://github.com/haeli05/MacVolvo/releases strictly for
-personal, non-commercial gameplay on their own Apple Silicon Mac, provided
-they do not copy, mirror, repackage, modify, or redistribute the software.
+2. Personal, Non-Commercial Use
+Individuals may download and run unmodified official MacVolvo releases
+published at https://github.com/haeli05/MacVolvo/releases, and may view and
+build this repository locally, solely for personal, non-commercial gameplay on
+their own Apple Silicon Mac. Public redistribution, mirroring, rebranding, or
+distribution of modified or derivative versions of the MacVolvo Work is not
+permitted without prior written permission and prominent accreditation to
+haeli05 (https://github.com/haeli05/MacVolvo).
 
 3. Upstream and Third-Party Components
 MacVolvo is built on upstream open-source projects whose own licenses remain
@@ -38,7 +49,7 @@ by this License:
   - All other third-party libraries, headers, and fonts retain their
     respective licenses as documented in THIRD_PARTY_NOTICES.md.
 
-Nothing in this License limits rights granted directly by upstream authors
+Nothing in this License restricts rights granted directly by upstream authors
 under those upstream licenses for their unmodified or copyleft-covered
 components.
 

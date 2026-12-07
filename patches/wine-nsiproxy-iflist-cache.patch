@@ -1,0 +1,178 @@
+diff --git a/dlls/nsiproxy.sys/ndis.c b/dlls/nsiproxy.sys/ndis.c
+index c7d1f73..f264ce1 100644
+--- a/dlls/nsiproxy.sys/ndis.c
++++ b/dlls/nsiproxy.sys/ndis.c
+@@ -67,6 +67,12 @@
+ #endif
+ 
+ #include <pthread.h>
++#ifdef __APPLE__
++#include <errno.h>
++#include <stdint.h>
++#include <stdlib.h>
++#include <time.h>
++#endif
+ 
+ #include "ntstatus.h"
+ #define WIN32_NO_STATUS
+@@ -105,6 +111,93 @@ struct if_entry
+ static struct list if_list = LIST_INIT( if_list );
+ static pthread_mutex_t if_list_lock = PTHREAD_MUTEX_INITIALIZER;
+ 
++#if defined(__APPLE__) && defined(HAVE_SYS_SYSCTL_H) && defined(NET_RT_IFLIST)
++static char *cached_iflist_buf;
++static size_t cached_iflist_len;
++static uint64_t cached_iflist_ns;
++static uint64_t cached_iftable_ns;
++
++static BOOL uncached_ifinfo(void)
++{
++    static int uncached = -1;
++    int val = __atomic_load_n( &uncached, __ATOMIC_RELAXED );
++
++    if (val == -1)
++    {
++        const char *env = getenv( "WINE_UNCACHED_IFINFO" );
++        val = (env && env[0] == '1' && env[1] == '\0') ? 1 : 0;
++        __atomic_store_n( &uncached, val, __ATOMIC_RELAXED );
++    }
++    return val != 0;
++}
++
++/* Caller holds if_list_lock. */
++static BOOL refresh_iflist_cache( uint64_t now_ns )
++{
++    int mib[] = { CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST, 0 };
++    size_t needed = 0, len;
++    char *buf = cached_iflist_buf;
++    int attempt;
++
++    if (buf && cached_iflist_len && (now_ns - cached_iflist_ns) <= 1000000000ULL)
++        return TRUE;
++
++    if (sysctl( mib, ARRAY_SIZE(mib), NULL, &needed, NULL, 0 ) == -1 || !needed)
++    {
++        cached_iflist_len = 0;
++        return FALSE;
++    }
++
++    len = needed;
++    for (attempt = 0; attempt < 4; attempt++)
++    {
++        size_t cap = len + len / 4;
++        char *nb = realloc( buf, cap );
++        size_t out_len = cap;
++
++        if (!nb)
++        {
++            cached_iflist_buf = buf;
++            cached_iflist_len = 0;
++            return FALSE;
++        }
++        buf = nb;
++        if (sysctl( mib, ARRAY_SIZE(mib), buf, &out_len, NULL, 0 ) == 0)
++        {
++            cached_iflist_buf = buf;
++            cached_iflist_len = out_len;
++            cached_iflist_ns = now_ns;
++            return TRUE;
++        }
++        if (errno != ENOMEM) break;
++        len = cap;
++    }
++
++    cached_iflist_buf = buf;
++    cached_iflist_len = 0;
++    return FALSE;
++}
++
++/* Caller holds if_list_lock. */
++static const struct if_msghdr *find_cached_ifm( UINT if_index )
++{
++    uint64_t now_ns = clock_gettime_nsec_np( CLOCK_UPTIME_RAW );
++    const char *p, *end;
++
++    if (!refresh_iflist_cache( now_ns )) return NULL;
++
++    end = cached_iflist_buf + cached_iflist_len;
++    for (p = cached_iflist_buf; p + sizeof(struct if_msghdr) <= end; )
++    {
++        const struct if_msghdr *ifm = (const struct if_msghdr *)p;
++        if (!ifm->ifm_msglen || p + ifm->ifm_msglen > end) break;
++        if (ifm->ifm_type == RTM_IFINFO && ifm->ifm_index == if_index) return ifm;
++        p += ifm->ifm_msglen;
++    }
++    return NULL;
++}
++#endif
++
+ static struct if_entry *find_entry_from_index( UINT index )
+ {
+     struct if_entry *entry;
+@@ -336,6 +429,41 @@ static void ifinfo_fill_dynamic( struct if_entry *entry, struct nsi_ndis_ifinfo_
+ 
+     memset( data, 0, sizeof(*data) );
+ 
++#if defined(__APPLE__) && defined(HAVE_SYS_SYSCTL_H) && defined(NET_RT_IFLIST)
++    if (!uncached_ifinfo())
++    {
++        const struct if_msghdr *ifm = find_cached_ifm( entry->if_index );
++        if (ifm)
++        {
++            struct if_data ifdata = ifm->ifm_data;
++
++            if (ifm->ifm_flags & IFF_UP) data->oper_status = IfOperStatusUp;
++#ifdef IFF_DORMANT
++            else if (ifm->ifm_flags & IFF_DORMANT) data->oper_status = IfOperStatusDormant;
++#endif
++            else data->oper_status = IfOperStatusDown;
++
++            data->flags.unk = 0;
++            data->flags.not_media_conn = 0;
++            data->flags.unk2 = 0;
++            data->media_conn_state = MediaConnectStateConnected;
++            data->unk = 0;
++            data->mtu = ifdata.ifi_mtu;
++            data->xmit_speed = data->rcv_speed = ifdata.ifi_baudrate;
++            data->in_octets = ifdata.ifi_ibytes;
++            data->in_errors = ifdata.ifi_ierrors;
++            data->in_discards = ifdata.ifi_iqdrops;
++            data->in_ucast_pkts = ifdata.ifi_ipackets;
++            data->in_mcast_pkts = ifdata.ifi_imcasts;
++            data->out_octets = ifdata.ifi_obytes;
++            data->out_ucast_pkts = ifdata.ifi_opackets;
++            data->out_mcast_pkts = ifdata.ifi_omcasts;
++            data->out_errors = ifdata.ifi_oerrors;
++            return;
++        }
++    }
++#endif
++
+     if (name_len >= sizeof(req.ifr_name)) return;
+     memcpy( req.ifr_name, entry->if_unix_name, name_len + 1 );
+ 
+@@ -501,7 +629,24 @@ static NTSTATUS ifinfo_enumerate_all( void *key_data, UINT key_size, void *rw_da
+ 
+     pthread_mutex_lock( &if_list_lock );
+ 
++#if defined(__APPLE__) && defined(HAVE_SYS_SYSCTL_H) && defined(NET_RT_IFLIST)
++    if (uncached_ifinfo() || list_empty( &if_list ))
++    {
++        update_if_table();
++        cached_iftable_ns = clock_gettime_nsec_np( CLOCK_UPTIME_RAW );
++    }
++    else
++    {
++        uint64_t now_ns = clock_gettime_nsec_np( CLOCK_UPTIME_RAW );
++        if ((now_ns - cached_iftable_ns) > 1000000000ULL)
++        {
++            update_if_table();
++            cached_iftable_ns = now_ns;
++        }
++    }
++#else
+     update_if_table();
++#endif
+ 
+     LIST_FOR_EACH_ENTRY( entry, &if_list, struct if_entry, entry )
+     {

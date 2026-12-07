@@ -2,7 +2,7 @@ import AppKit
 import AVFoundation
 import SwiftUI
 
-/// Plays `volvo.mp3` on launch and fades in `gaben.jpg` across the duration of the sound.
+/// Plays `volvo.mp3` on launch, fades in `gaben.jpg`, and fades out the final 1.5s into the app.
 @MainActor final class LaunchSplashController: NSObject, AVAudioPlayerDelegate {
     private var player: AVAudioPlayer?
     private var onFinished: (() -> Void)?
@@ -27,6 +27,12 @@ import SwiftUI
         return nil
     }
 
+    func fadeOut(duration: TimeInterval) {
+        onFinished = nil
+        guard let player, player.isPlaying else { return }
+        player.setVolume(0, fadeDuration: duration)
+    }
+
     func stop() {
         onFinished = nil
         player?.stop()
@@ -45,12 +51,15 @@ import SwiftUI
 }
 
 struct LaunchSplashOverlay: View {
+    private static let endFadeDuration: TimeInterval = 1.5
     let onDismiss: () -> Void
     @State private var controller = LaunchSplashController()
     @State private var imageOpacity: Double = 0
     @State private var overlayOpacity: Double = 1
     @State private var dismissing = false
     @State private var fadeDuration: TimeInterval = 11.5
+    @State private var endFadeTask: Task<Void, Never>?
+    @State private var fallbackTask: Task<Void, Never>?
 
     private static let splashImage: NSImage? = {
         guard let url = Bundle.main.url(forResource: "gaben", withExtension: "jpg") else { return nil }
@@ -82,31 +91,49 @@ struct LaunchSplashOverlay: View {
                 finish(immediate: false)
             }
             let total = duration ?? 3.0
+            let tailFade = min(Self.endFadeDuration, total)
             fadeDuration = max(0.5, total / 2.0)
             withAnimation(.linear(duration: fadeDuration)) {
                 imageOpacity = 1
             }
+            // Start a synchronized 1.5s audio + visual fade-out at the end of the sound into the app.
+            let fadeDelay = max(0, total - tailFade)
+            endFadeTask = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(fadeDelay))
+                guard !Task.isCancelled else { return }
+                finish(immediate: false, outDuration: tailFade)
+            }
             // Fallback timer in case audio playback is interrupted or hardware is unavailable.
-            Task { @MainActor in
+            fallbackTask = Task { @MainActor in
                 try? await Task.sleep(for: .seconds(total + 0.5))
-                finish(immediate: false)
+                guard !Task.isCancelled else { return }
+                finish(immediate: false, outDuration: tailFade)
             }
         }
         .onDisappear {
+            endFadeTask?.cancel()
+            fallbackTask?.cancel()
             controller.stop()
         }
     }
 
-    private func finish(immediate: Bool) {
+    private func finish(immediate: Bool, outDuration: TimeInterval? = nil) {
         guard !dismissing else { return }
         dismissing = true
-        controller.stop()
-        let outDuration = immediate ? 0.25 : 0.45
-        withAnimation(.easeOut(duration: outDuration)) {
+        endFadeTask?.cancel()
+        fallbackTask?.cancel()
+        let fade = immediate ? 0.25 : (outDuration ?? Self.endFadeDuration)
+        if immediate {
+            controller.stop()
+        } else {
+            controller.fadeOut(duration: fade)
+        }
+        withAnimation(.easeInOut(duration: fade)) {
             overlayOpacity = 0
         }
         Task { @MainActor in
-            try? await Task.sleep(for: .seconds(outDuration))
+            try? await Task.sleep(for: .seconds(fade))
+            controller.stop()
             onDismiss()
         }
     }

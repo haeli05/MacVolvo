@@ -316,7 +316,7 @@ class Microphone(unittest.TestCase):
         wanted = {'com.apple.security.cs.allow-jit': True, derive_runtime.MICROPHONE: True}
         for relative, identifier in (('bin/wine', 'wine'), ('bin/wineserver', 'wineserver'),
                                      (game_mode_app.LOADER, 'com.codeweavers.CrossOver.wineloader'),
-                                     (game_mode_app.EXECUTABLE, 'org.overwatch2mac.overwatch')):
+                                     (game_mode_app.EXECUTABLE, game_mode_app.IDENTIFIER)):
             self.assertEqual(derive_runtime.signature_of(next_ / relative), (identifier, wanted), relative)
             self.assertTrue(derive_runtime.unsigned_identical(base / relative, next_ / relative), relative)
         game_mode_app.check(next_)
@@ -451,7 +451,7 @@ class GameModeApp(unittest.TestCase):
         bundle = self.engine / game_mode_app.BUNDLE
         info = plistlib.loads((bundle / 'Contents/Info.plist').read_bytes())
         self.assertEqual((info['CFBundleIdentifier'], info['LSApplicationCategoryType'], info['LSSupportsGameMode']),
-                         ('org.overwatch2mac.overwatch', 'public.app-category.action-games', True))
+                         (game_mode_app.IDENTIFIER, 'public.app-category.action-games', True))
         self.assertEqual((info['NSPrincipalClass'], info['LSUIElement'], info['LSMinimumSystemVersion']),
                          ('WineApplication', '1', '15.0'))  # the loader's own keys stay
         loader, copy = self.loader.read_bytes(), (self.engine / game_mode_app.EXECUTABLE).read_bytes()

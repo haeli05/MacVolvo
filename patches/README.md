@@ -189,6 +189,69 @@ Apple Silicon:
     gates unused Release-build `FrameStatistics::compute()` and per-chunk
     `clock::now()` calls behind `#ifdef DXMT_DEBUG` while preserving frame
     pacing and telemetry timers.
+  - Attaches a queue-level `MTLResidencySet` (`DXMT_RESIDENCY_SET=0` disables)
+    with generation-tagged queue registration and batched chunk-boundary
+    `removeAllocations`/`addAllocations`/`commit` so untracked buffers, buffer
+    views, and read-only texture views skip per-encoder `useResource` calls;
+    compiles `x86_64` PE and Unix targets with `-march=x86-64-v3` (`AVX2`/`BMI1`
+    `tzcnt`/`FMA`) and 16 KB `DXMT_PAGE_SIZE=16384` alignment; captures raw
+    `BufferAllocation *` in `MapDynamicBuffer` suballocations; recycles
+    `TimestampQuery` instances in place; replaces `ResourceTelemetry::get()`
+    static-init guards on the disabled fast path with a relaxed `int8_t` load;
+    caches per-`CAMetalLayer` `NSScreen`/EDR properties across screen-config
+    epochs with `@autoreleasepool` guards in `_WMTQueryDisplaySettingForLayer`
+    (`DXMT_UNCACHED_DISPLAY_QUERY=1` disables); skips redundant `IsIconic`
+    queries on flip-model swapchains in `MTLD3D11SwapChain::Present1`; collapses
+    6 per-frame `Presenter::encodeCommands` `UNIX_CALL`s into 1 via
+    `MetalLayer_nextDrawableWithTextureAndSize`; replaces per-ALU-opcode
+    `std::make_unique<FastMathFlagGuard>` heap allocations in `airconv`
+    `Converter::UseFastMath` with stack RAII `ScopedFastMath`; caches managed
+    shader reflection/argument pointers and input-layout slot masks directly in
+    `D3D11ContextState` (eliminating 6–10 Rosetta indirect COM vtable jumps per
+    draw); deduplicates and downgrades same-`MTLBuffer` rebinds to
+    `set*BufferOffset:atIndex:` plus direct `IMP` dispatch for `setViewport:`,
+    `setScissorRect:`, `setCullMode:`, `setFrontFacingWinding:`, `setDepthBias:`,
+    and `setFragmentTexture:` in `winemetal.so`; and uses `__builtin_ctz`
+    vertex-buffer bitscans and branchless `AVX2`-friendly `FenceSet` reductions.
+- Adds Pass 4 CPU/encoder optimizations: `__builtin_popcount` in `util_bit.hpp`,
+  `dirty_mask()`/`any_hazard()` in `dxmt_binding_set.hpp` (skipping already-dirty
+  slots in `MarkDynamicBufferDirty` and empty hazard scans in `ResolveSRVHazard`/
+  `ResolveIAHazard`), zero-`QueryInterface` `static_cast` fast paths across
+  `IASetInputLayout`/`OMSetBlendState`/`OMSetDepthStencilState`/`RSSetState`/
+  `SetShader`, cached `RTVFormats`/`DSVFormat`/`SOLayout` in `D3D11ContextState`
+  for `InitializeGraphicsPipelineDesc`, cached `altViewId` in
+  `ArgumentEncodingContext`, cross-`allocated_argbuf` render-pass merging in
+  `checkEncoderRelation`/`isEncoderSignatureMatched` (`DXMT_CROSS_ARGBUF_MERGE=0`
+  disables), and direct `IMP` dispatch for `dispatchThreads:`,
+  `setTexture:atIndex:`, `drawPrimitives:indirectBuffer:`,
+  `drawIndexedPrimitives:...indirectBuffer:`, and
+  `setBlendColorRed:green:blue:alpha:` in `winemetal_unix.c`.
+- Adds v1.5 CS2 M5 & 16 GB input-latency, unified-memory reclamation, VRAM
+  budget, and E-core shader-compiler optimizations:
+  - Signals waitable-swapchain `present_semaphore_` from
+    `CommandQueue::WaitForFinishThread()` on actual Metal GPU completion via
+    `CommandChunk::signal_present_semaphore_`, adds `dxgi.maxFrameLatency` clamping
+    and `semaphore_debt_` tracking in `SetMaximumFrameLatency`/`Present1`, and
+    removes `frame_latency_fence_` / `SyncFrame` stalling inside `Present1` while
+    holding `device_->mutex`.
+  - Replaces `RingBumpState`'s FIFO queue in `dxmt_ring_bump_allocator.hpp` with
+    a `std::deque` using backward MRU reuse, `kStagingBlockLifetime = 120`, and
+    eager reclamation of coherent ad-hoc staging blocks.
+  - Caps default unified-memory `QueryVideoMemoryInfo` budgets in
+    `dxgi_adapter.cpp` to `(recommendedMaxWorkingSetSize() * 2) / 3` when
+    `customVideoMemory` is unset, and adds `d3d11.shaderCompilerBackgroundPriority`
+    (`THREAD_PRIORITY_BELOW_NORMAL`) in `d3d11_pipeline_cache.cpp`.
+  - Adds cross-game Sweep-2 unified-memory optimizations for CS2 and Deadlock:
+    switches `DynamicBuffer` and `DynamicLinearTexture` in `dxmt_dynamic.hpp`/`.cpp`
+    and `StagingResource` in `dxmt_staging.hpp`/`.cpp` from FIFO queues to
+    `std::deque` with backward MRU reuse, idle burst eviction after 120 frames,
+    and null-slot reclamation in `StagingResource::buffer_pool`; bounds
+    `CachedSM50Shader::prepared_bitcode_` in `d3d11_pipeline_cache.cpp` to 4
+    per-shader entries and `kMaxGlobalPreparedBitcode = 512` globally; skips
+    1 Hz summary dictionary allocations in `pipeline_cache.c` via
+    `if (!_logPath) return;` when detail logging is off; and configures
+    proportional `dxgi.customVideoMemory` tiers (`6144` / `8192` / `11264` MB)
+    for 16 GB, 18 GB, and 24 GB Apple Silicon Macs.
 
 ## Wine
 
@@ -211,11 +274,34 @@ confines its cursor:
 `wine-server-registry-save.patch`: the Wine server writes its periodic registry
 save from a forked copy of itself, so the game no longer pauses for about a
 tenth of a second every 30 seconds. `WINESERVER_REGISTRY_LOG` names every change
-to a saved key (off unless set).
+to a saved key (off unless set). Also fixes `WINEMSYNC` `server/msync.c`
+`tid_node` pool leaks (`i > 0` `unregister_wait` off-by-one, duplicate `tid`
+registration guard, `destroy_all_internal` `tid_map` cleanup), raises
+`MAX_POOL_NODES` to `0x100000` with rate-limited exhaustion logging, and raises
+the msync Mach port queue limit from `50` to `MACH_PORT_QLIMIT_MAX` (`1024`). Also
+elevates macOS `THREAD_PRIORITY_ABOVE_NORMAL` threads in `server/thread.c` to
+`THROUGHPUT_QOS_TIER_0` / `LATENCY_QOS_TIER_0` (`WINE_LEGACY_ABOVE_NORMAL_QOS=1`
+opts out).
 
 `wine-ntdll-syscall-log.patch`: a DLL's Unix library is loaded without holding
 Wine's virtual-memory lock, which removes the 150–400 ms freezes that hit during
-matches. From 1.1, the programs named in `WINE_GAME_MODE` (Recall sets
+matches. Also fixes `dlls/ntdll/unix/msync.c` `msync_wait_multiple` contention
+bailout leaks (early `check_shm_contention` fast return before Mach IPC,
+`server_remove_wait` on spin-loop contention so `alert_obj->multiple_waiters`
+and server `tid_node`s never leak, and `server_register_wait` failure rollback),
+and upgrades `dlls/ntdll/unix/sync.c` `NtAlertThreadByThreadId` /
+`NtWaitForAlertByThreadId` (`USE_FUTEX`) to a 3-state futex (`0 = idle`,
+`2 = parked`, `1 = alerted`, `WINE_2STATE_TID_ALERT=1` opts out) so unparked
+`WaitOnAddress` / `SRWLock` / `atomic_wait` alerts resolve in user space with
+zero kernel wake syscalls, fast-paths Rosetta's `1:1` `mach_timebase_info` in
+`monotonic_counter()` (`NtQueryPerformanceCounter`) without a 64-bit `DIV`
+(with `__int128` overflow protection otherwise), skips `getsockopt(SO_TYPE)`
+in `dlls/ntdll/unix/socket.c` `try_send` when `async->addr == NULL`, and adds
+`use_fast_delay_exec()` in `dlls/ntdll/unix/sync.c` (`NtDelayExecution` routes
+zero timeouts directly to `NtYieldExecution()` and relative timeouts through
+the XNU `mach_wait_until` fast path on macOS with `nanosleep()` fallback
+without `NtQuerySystemTime` + `select()`, `WINE_LEGACY_DELAY_EXEC=1` opts out).
+From 1.1, the programs named in `WINE_GAME_MODE` (Recall sets
 `Overwatch.exe`) start from the engine's game app,
 `lib/wine/game-mode/Overwatch.app`: a copy of Wine's loader in a bundle that
 declares itself a game, which is what macOS needs to turn Game Mode on.
@@ -251,12 +337,24 @@ patches above:
   minimized and out of fullscreen until you come back to it: on macOS its own
   requests to restore the window or re-enter fullscreen would bring it back to
   the front;
+- wraps 2,000 Hz `raw_flush` dispatches in `@autoreleasepool`, replaces
+  per-event `indexesOfObjectsPassingTest:` `NSIndexSet` heap allocations in
+  `WineEventQueue` with an in-place reverse scan, coalesces notification
+  pipe `write`/`read` syscalls via `pipe_signaled` + `os_unfair_lock`, and
+  sets default `raw_interval = 0` in `cocoa_app.m` for immediate `GCMouse`
+  delivery without dispatch-timer holdoff;
 - with Korean account support on (`WINEMAC_SCREEN_READBACK=1`, set by the app),
   reading the screen back (BitBlt or StretchBlt from the screen) gives a black
   image instead of failing, so the anti-cheat in the Korean build of Overwatch
   no longer crashes the game when it takes a screenshot. No pixels are read;
   without the variable the call fails as before.
 `WINEMAC_INPUT_STATS` writes an input report (off unless set).
+
+`wine-nsiproxy-iflist-cache.patch`: caches macOS `sysctl(NET_RT_IFLIST, 0)` and
+`if_list` refreshes for 1 second (`WINE_UNCACHED_IFINFO=1` opts out) in
+`nsiproxy.sys` so periodic `GetAdaptersAddresses` / `GetIfTable2` polls populate
+`oper_status`, `mtu`, link speed, and traffic counters from one routing snapshot
+instead of opening sockets and running ~150 `ioctl`/`sysctl` calls per poll.
 
 `wine-coreaudio-underrun.patch`: replaces the periodic timer sleep in
 `winecoreaudio.drv` with an event-driven `dispatch_semaphore_t` woken directly
@@ -279,7 +377,10 @@ that caused `unix_get_capture_buffer` to underflow `chunk_frames` and hand
 `capture_resample` against mutating `local_buffer` while `getbuf_last` is
 active, adds allocation-failure guards for capture buffers, adds a transparent
 `IEEE_FLOAT` soft-knee peak limiter (bit-exact below `0.85`, capped at `±0.95`
-for inter-sample peak headroom, opt-out via `WINECOREAUDIO_NO_LIMITER=1`), and
+for inter-sample peak headroom, opt-out via `WINECOREAUDIO_NO_LIMITER=1`),
+configures `kAudioUnitSampleRateConverterComplexity_Normal` and medium render/SRC
+quality (`WINECOREAUDIO_HQ_SRC=1` opts out) to reduce Rosetta `Resampler2` load
+on `HALC_IOThread`, and
 adds 32-frame underrun de-click fade-out/fade-in ramps to prevent low-frequency
 bass cracking (`WINECOREAUDIO_LEGACY_TIMING=1` restores upstream).
 

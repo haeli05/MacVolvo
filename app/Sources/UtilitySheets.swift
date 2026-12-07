@@ -519,6 +519,7 @@ struct AboutSheet:View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
     @State private var licenses=false
+    @State private var showShare=false
     private var version:String {
         "Version \(UpdateCheck.installed) · Build \(UpdateCheck.build)" + (model.release?.distribution == "private-preview" ? " · Private alpha" : "")
     }
@@ -550,6 +551,7 @@ struct AboutSheet:View {
                 }
             }
             SupportPanel()
+            ShareMacVolvoButton(compact:true) { showShare=true }
             Spacer(minLength:0)
             HStack(alignment:.bottom,spacing:20) {
                 Text(Brand.trademarks).font(LauncherStyle.font(10.5)).lineSpacing(1).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
@@ -560,6 +562,7 @@ struct AboutSheet:View {
         }.padding(28).frame(width:520,alignment:.top).tint(.primary)
             .background(LauncherStyle.ground(scheme))
             .sheet(isPresented:$licenses) { LicensesSheet() }
+            .sheet(isPresented:$showShare) { ShareSheet() }
     }
 }
 /// The project's own NOTICE and license as bundled, and a way to the third-party ones.
@@ -574,7 +577,7 @@ struct LicensesSheet:View {
     var body:some View {
         VStack(spacing:24) {
             SheetHero(symbol:"doc.text",title:"Licenses",
-                      subtitle:"No copying of \(Brand.name) without a $1,000 USD license fee and attribution (see LICENSE). Upstream Recall (Apache 2.0), Wine, DXMT and the other components it includes keep their own licenses.")
+                      subtitle:"Commercial use of \(Brand.name) is strictly forbidden without an explicit written license and accreditation with haeli05 (see LICENSE). Upstream Recall (Apache 2.0), Wine, DXMT and the other components it includes keep their own licenses.")
             LauncherPanel {
                 ScrollView {
                     Text(text.isEmpty ? "The license files are missing from this copy of \(Brand.name)." : text)
@@ -646,11 +649,28 @@ struct UninstallSheet:View {
         }
     }
 }
+struct UpdateAnnouncementBanner:View {
+    var body:some View {
+        HStack(alignment:.top,spacing:10) {
+            Image(systemName:"megaphone.fill").font(.system(size:14,weight:.semibold))
+                .foregroundStyle(LauncherStyle.accent).padding(.top,2).accessibilityHidden(true)
+            Text(WhatsNew.announcement).font(LauncherStyle.font(12.5,.semibold))
+                .lineSpacing(3).fixedSize(horizontal:false,vertical:true)
+        }.padding(12).frame(maxWidth:.infinity,alignment:.leading)
+            .background(LauncherStyle.accent.opacity(0.12),in:RoundedRectangle(cornerRadius:12,style:.continuous))
+            .overlay { RoundedRectangle(cornerRadius:12,style:.continuous).strokeBorder(LauncherStyle.accent.opacity(0.28),lineWidth:1) }
+    }
+}
 // Every update outcome in one place: a check in progress, the newer version
 // with its notes, the download, or why nothing changed.
 struct UpdateSheet:View {
     @Bindable var model:AppModel
     @Environment(\.dismiss) private var dismiss
+    @State private var showShare=false
+    private var maxNotesHeight:CGFloat {
+        let available=(NSScreen.main?.visibleFrame.height ?? 800)-(model.updateNotice.isEmpty ? 480 : 560)
+        return min(280,max(140,available))
+    }
     var body:some View {
         VStack(spacing:24) {
             switch model.update {
@@ -659,25 +679,34 @@ struct UpdateSheet:View {
                 LauncherPanel {
                     VStack(alignment:.leading,spacing:10) {
                         Text("What’s new").font(LauncherStyle.font(14,.semibold))
+                        UpdateAnnouncementBanner()
                         if item.notes.isEmpty {
                             Text("See the release notes for details.").font(LauncherStyle.font(13)).foregroundStyle(.secondary)
-                        }
-                        ForEach(item.notes.indices,id:\.self) { index in
-                            HStack(alignment:.firstTextBaseline,spacing:8) {
-                                Text("•").foregroundStyle(.secondary)
-                                Text(item.notes[index]).lineSpacing(3).fixedSize(horizontal:false,vertical:true)
-                            }.font(LauncherStyle.font(13))
+                        } else {
+                            ScrollView {
+                                VStack(alignment:.leading,spacing:10) {
+                                    ForEach(item.notes.indices,id:\.self) { index in
+                                        HStack(alignment:.firstTextBaseline,spacing:8) {
+                                            Text("•").foregroundStyle(.secondary)
+                                            Text(item.notes[index]).lineSpacing(3).fixedSize(horizontal:false,vertical:true)
+                                        }.font(LauncherStyle.font(13))
+                                    }
+                                }.frame(maxWidth:.infinity,alignment:.leading).padding(.trailing,4)
+                            }.scrollBounceBehavior(.basedOnSize).frame(maxHeight:maxNotesHeight)
                         }
                     }
                 }
                 if !model.updateNotice.isEmpty { LauncherNotice(text:model.updateNotice,symbol:"exclamationmark.triangle") }
                 Text("Your games, settings and Steam sign-in are kept. The app reopens when it’s done.")
                     .font(LauncherStyle.font(12)).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                HStack(spacing:16) {
-                    Button("Later") { dismiss() }.buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large).keyboardShortcut(.cancelAction)
-                    Link("Release Notes",destination:item.page).font(LauncherStyle.font(13))
-                    Spacer()
-                    LauncherPrimaryAction(title:"Update Now",action:model.installUpdate).keyboardShortcut(.defaultAction).disabled(model.busy)
+                VStack(spacing:12) {
+                    HStack(spacing:16) {
+                        Button("Later") { dismiss() }.buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large).keyboardShortcut(.cancelAction)
+                        Link("Release Notes",destination:item.page).font(LauncherStyle.font(13))
+                        Spacer()
+                        LauncherPrimaryAction(title:"Update Now",action:model.installUpdate).keyboardShortcut(.defaultAction).disabled(model.busy)
+                    }
+                    ShareMacVolvoButton(compact:true) { showShare=true }
                 }
             case .downloading(let fraction):
                 SheetHero(symbol:"arrow.down.circle",title:"Downloading the update",subtitle:"\(Int(fraction*100))% · The app reopens when it’s done.")
@@ -688,7 +717,10 @@ struct UpdateSheet:View {
                 ProgressView().controlSize(.small).accessibilityLabel("Installing")
             case .upToDate:
                 SheetHero(symbol:"checkmark",title:"You’re up to date",subtitle:"\(Brand.name) \(UpdateCheck.installed) is the latest version.")
-                Button("Done") { dismiss() }.buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large).keyboardShortcut(.defaultAction)
+                HStack(spacing:12) {
+                    ShareMacVolvoButton(compact:true) { showShare=true }
+                    Button("Done") { dismiss() }.buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large).keyboardShortcut(.defaultAction)
+                }
             case .failed(let message):
                 SheetHero(symbol:"exclamationmark",title:"Couldn’t check for updates",subtitle:message)
                 HStack(spacing:16) {
@@ -703,34 +735,48 @@ struct UpdateSheet:View {
             }
         }.font(LauncherStyle.font(14)).padding(32).frame(width:520)
             .tint(.primary).background { LauncherBackground() }
+            .sheet(isPresented:$showShare) { ShareSheet() }
     }
 }
 struct WhatsNewSheet:View {
     @Environment(\.dismiss) private var dismiss
+    @State private var showShare=false
+    private var maxItemsHeight:CGFloat {
+        min(340,max(160,(NSScreen.main?.visibleFrame.height ?? 800)-400))
+    }
     var body:some View {
         VStack(spacing:24) {
             SheetHero(symbol:"sparkles",title:"What’s new in \(WhatsNew.version)",subtitle:"\(Brand.name) \(UpdateCheck.installed)")
             LauncherPanel {
-                VStack(alignment:.leading,spacing:16) {
-                    ForEach(WhatsNew.items.indices,id:\.self) { index in
-                        let item=WhatsNew.items[index]
-                        HStack(alignment:.top,spacing:14) {
-                            Image(systemName:item.symbol).font(.system(size:17,weight:.medium)).foregroundStyle(LauncherStyle.accent)
-                                .frame(width:24).accessibilityHidden(true)
-                            VStack(alignment:.leading,spacing:3) {
-                                Text(item.title).font(LauncherStyle.font(14,.semibold))
-                                Text(item.detail).font(LauncherStyle.font(13)).lineSpacing(2).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                VStack(alignment:.leading,spacing:14) {
+                    UpdateAnnouncementBanner()
+                    ScrollView {
+                        VStack(alignment:.leading,spacing:16) {
+                            ForEach(WhatsNew.items.indices,id:\.self) { index in
+                                let item=WhatsNew.items[index]
+                                HStack(alignment:.top,spacing:14) {
+                                    Image(systemName:item.symbol).font(.system(size:17,weight:.medium)).foregroundStyle(LauncherStyle.accent)
+                                        .frame(width:24).accessibilityHidden(true)
+                                    VStack(alignment:.leading,spacing:3) {
+                                        Text(item.title).font(LauncherStyle.font(14,.semibold))
+                                        Text(item.detail).font(LauncherStyle.font(13)).lineSpacing(2).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                                    }
+                                }
                             }
-                        }
-                    }
+                        }.frame(maxWidth:.infinity,alignment:.leading).padding(.trailing,4)
+                    }.scrollBounceBehavior(.basedOnSize).frame(maxHeight:maxItemsHeight)
                 }
             }
-            HStack(spacing:16) {
-                Link("Release Notes",destination:Brand.releases).font(LauncherStyle.font(13))
-                Spacer()
-                LauncherPrimaryAction(title:"Continue") { dismiss() }.keyboardShortcut(.defaultAction)
+            VStack(spacing:12) {
+                HStack(spacing:12) {
+                    Link("Release Notes",destination:Brand.releases).font(LauncherStyle.font(13))
+                    Spacer()
+                    LauncherPrimaryAction(title:"Continue") { dismiss() }.keyboardShortcut(.defaultAction)
+                }
+                ShareMacVolvoButton(compact:true) { showShare=true }
             }
         }.font(LauncherStyle.font(14)).padding(32).frame(width:520)
             .tint(.primary).background { LauncherBackground() }
+            .sheet(isPresented:$showShare) { ShareSheet() }
     }
 }

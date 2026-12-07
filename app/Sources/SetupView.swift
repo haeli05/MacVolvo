@@ -28,6 +28,10 @@ struct SetupView: View {
                         if model.screen == .launching && model.graphics.phase != nil { GraphicsDetails(progress:model.graphics) }
                     }.frame(maxWidth:LauncherStyle.contentWidth).padding(.top,model.screen == .welcome ? 28 : 34)
                     Spacer(minLength:28)
+                    if model.screen != .moveApp && model.screen != .checking {
+                        ShareMacVolvoButton { model.sheet = .share }
+                            .frame(maxWidth:LauncherStyle.contentWidth).padding(.bottom,14)
+                    }
                     VersionStatus(model:model).padding(.bottom,12)
                     HStack(spacing:12) {
                         FooterTile(title:"Settings",symbol:"gearshape") { model.sheet = .settings }.disabled(model.screen == .moveApp)
@@ -49,6 +53,7 @@ struct SetupView: View {
             case .update: UpdateSheet(model:model).interactiveDismissDisabled(model.update == .installing)
                 .onDisappear { model.updateSheetClosed() }
             case .whatsNew: WhatsNewSheet()
+            case .share: ShareSheet()
             }
         }
         .task { model.startup() }

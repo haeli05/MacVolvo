@@ -62,6 +62,7 @@ static void fail(NSString *code) {(void)code;abort();}
 static void event(NSString *stage,id details) {(void)stage;(void)details;}
 static void closeClient(NSString *guard) {(void)guard;closed=YES;}
 static void endSession(NSString *engine) {(void)engine;settled=YES;}
+static void pruneLogs(void) {}
 static BOOL configureSteamLaunchOptions(NSDictionary *options) {(void)options;configured=YES;return YES;}
 static void run(void) {
     NSArray *existing=@[@{@"kind":@"client"}];

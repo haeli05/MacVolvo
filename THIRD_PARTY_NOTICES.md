@@ -2,8 +2,8 @@
 
 Original MacVolvo integration code, modifications, tests, assets, and
 documentation contributed to MacVolvo are governed by the MacVolvo License in
-LICENSE (no copying, modification, or redistribution without a $1,000 USD
-license fee and attribution). Upstream Recall portions remain offered under
+LICENSE (commercial use is strictly forbidden without an explicit written license
+and accreditation with haeli05; see LICENSE). Upstream Recall portions remain offered under
 the Apache License 2.0 in `licenses/PROJECT-APACHE-2.0`, with the attribution
 notices in NOTICE (Recall releases through 1.0 were offered under the MIT
 license). This license scope covers only original project contributions and

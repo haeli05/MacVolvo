@@ -154,3 +154,122 @@ struct UpstreamLink:View {
         }.buttonStyle(.plain).foregroundStyle(.secondary).help("Open Recall’s repository in your browser")
     }
 }
+enum SocialShare {
+    static let repository=Brand.repository
+    static let text="Play Counter-Strike 2 and Deadlock natively on Apple Silicon Mac for free with MacVolvo (faster than CrossOver, low input lag)"
+    static let message="\(text): \(repository.absoluteString)"
+    static let xURL=queryURL("https://twitter.com/intent/tweet",items:[("text",message)])
+    static let whatsappURL=queryURL("https://wa.me/",items:[("text",message)])
+    static let telegramURL=queryURL("https://t.me/share/url",items:[("url",repository.absoluteString),("text",text)])
+    static let redditURL=queryURL("https://www.reddit.com/submit",items:[("url",repository.absoluteString),("title",text)])
+    private static func queryURL(_ base:String,items:[(String,String)])->URL {
+        var components=URLComponents(string:base)!
+        components.queryItems=items.map { URLQueryItem(name:$0.0,value:$0.1) }
+        return components.url ?? repository
+    }
+}
+struct ShareMacVolvoButton:View {
+    var compact=false
+    let action:()->Void
+    @State private var hovering=false
+    var body:some View {
+        Button(action:action) {
+            HStack(spacing:9) {
+                Image(systemName:"square.and.arrow.up.fill").font(.system(size:compact ? 13 : 15,weight:.semibold)).accessibilityHidden(true)
+                Text(compact ? "Share" : "Share MacVolvo with Friends")
+                    .font(LauncherStyle.font(compact ? 13 : 15,.semibold))
+            }.foregroundStyle(LauncherStyle.ink)
+                .padding(.horizontal,compact ? 16 : 20)
+                .frame(maxWidth:compact ? nil : .infinity,minHeight:compact ? 38 : 46)
+                .background(LauncherStyle.accent.opacity(hovering ? 0.9 : 1),in:Capsule())
+                .overlay { Capsule().strokeBorder(.primary.opacity(0.18),lineWidth:1) }
+                .contentShape(Capsule())
+        }.buttonStyle(.plain)
+            .onHover { hovering=$0 }
+            .accessibilityLabel("Share \(Brand.name) with friends")
+            .help("Share \(Brand.name) on X, Reddit, WhatsApp, Telegram, Discord, or macOS Share")
+    }
+}
+private struct ShareAnchorView:NSViewRepresentable {
+    @Binding var view:NSView?
+    func makeNSView(context:Context)->NSView {
+        let anchor=NSView(frame:.zero)
+        DispatchQueue.main.async { view=anchor }
+        return anchor
+    }
+    func updateNSView(_ nsView:NSView,context:Context) {
+        if view !== nsView { DispatchQueue.main.async { view=nsView } }
+    }
+}
+struct ShareSheet:View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var copied=false
+    @State private var shareAnchor:NSView?
+    var body:some View {
+        VStack(spacing:22) {
+            SheetHero(symbol:"square.and.arrow.up.circle.fill",title:"Share \(Brand.name) with Friends",
+                      subtitle:"Help more Mac players find \(Brand.name) — free & open source on GitHub.")
+            LauncherPanel {
+                VStack(alignment:.leading,spacing:14) {
+                    HStack(alignment:.top,spacing:10) {
+                        Image(systemName:"megaphone.fill").font(.system(size:14,weight:.semibold))
+                            .foregroundStyle(LauncherStyle.accent).padding(.top,2).accessibilityHidden(true)
+                        Text(WhatsNew.announcement).font(LauncherStyle.font(13,.medium))
+                            .lineSpacing(3).fixedSize(horizontal:false,vertical:true)
+                    }
+                    Divider()
+                    LazyVGrid(columns:[GridItem(.flexible(),spacing:10),GridItem(.flexible(),spacing:10)],spacing:10) {
+                        socialLink("X / Twitter",symbol:"at.circle.fill",destination:SocialShare.xURL)
+                        socialLink("WhatsApp",symbol:"message.fill",destination:SocialShare.whatsappURL)
+                        socialLink("Telegram",symbol:"paperplane.fill",destination:SocialShare.telegramURL)
+                        socialLink("Reddit",symbol:"globe",destination:SocialShare.redditURL)
+                        actionTile(copied ? "Copied!" : "Copy for Discord / Link",
+                                   symbol:copied ? "checkmark.circle.fill" : "doc.on.doc.fill") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(SocialShare.message,forType:.string)
+                            copied=true
+                        }
+                        actionTile("macOS Share Menu…",symbol:"square.and.arrow.up") {
+                            if let target=shareAnchor ?? NSApp.keyWindow?.contentView {
+                                let picker=NSSharingServicePicker(items:[SocialShare.message,SocialShare.repository])
+                                picker.show(relativeTo:target.bounds,of:target,preferredEdge:.minY)
+                            }
+                        }.background { ShareAnchorView(view:$shareAnchor) }
+                    }
+                }
+            }
+            RepositoryLink()
+            HStack {
+                Spacer()
+                Button("Done") { dismiss() }.buttonStyle(.bordered).buttonBorderShape(.capsule)
+                    .controlSize(.large).keyboardShortcut(.defaultAction)
+            }
+        }.font(LauncherStyle.font(14)).padding(32).frame(width:520)
+            .tint(.primary).background { LauncherBackground() }
+    }
+    private func socialLink(_ title:String,symbol:String,destination:URL)->some View {
+        Link(destination:destination) {
+            tileLabel(title,symbol:symbol,trailing:"arrow.up.right")
+        }.buttonStyle(.plain)
+    }
+    private func actionTile(_ title:String,symbol:String,action:@escaping ()->Void)->some View {
+        Button(action:action) {
+            tileLabel(title,symbol:symbol,trailing:nil)
+        }.buttonStyle(.plain)
+    }
+    private func tileLabel(_ title:String,symbol:String,trailing:String?)->some View {
+        HStack(spacing:8) {
+            Image(systemName:symbol).font(.system(size:14,weight:.semibold))
+                .foregroundStyle(LauncherStyle.accent).accessibilityHidden(true)
+            Text(title).font(LauncherStyle.font(13,.semibold)).lineLimit(1)
+            Spacer(minLength:4)
+            if let trailing {
+                Image(systemName:trailing).font(.system(size:10,weight:.semibold))
+                    .foregroundStyle(.secondary).accessibilityHidden(true)
+            }
+        }.padding(.horizontal,14).frame(maxWidth:.infinity,minHeight:42,alignment:.leading)
+            .background(.primary.opacity(0.08),in:RoundedRectangle(cornerRadius:12,style:.continuous))
+            .overlay { RoundedRectangle(cornerRadius:12,style:.continuous).strokeBorder(.primary.opacity(0.14),lineWidth:1) }
+            .contentShape(RoundedRectangle(cornerRadius:12,style:.continuous))
+    }
+}

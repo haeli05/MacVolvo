@@ -5,6 +5,8 @@ Originally created by Joshua Asher Nelson.
 Original project: https://github.com/AsherJN/recall
 
 MacVolvo
-Modified by the MacVolvo contributors, 2026: Steam, Counter-Strike 2 and Deadlock in
-place of Battle.net and Overwatch.
-https://github.com/haeli05/MacVolvo
+Copyright (c) 2026 haeli05 (https://github.com/haeli05/MacVolvo)
+Modified by haeli05, 2026: Steam, Counter-Strike 2, Deadlock, and Apple Silicon
+Wine/DXMT runtime optimizations in place of Battle.net and Overwatch.
+Original MacVolvo contributions are governed by LICENSE (commercial use forbidden
+without explicit written license and accreditation with haeli05).

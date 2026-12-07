@@ -3,7 +3,7 @@
 
 macOS turns Game Mode on only for a process whose executable is the main executable of
 an app bundle that declares itself a game; every Wine process runs Wine's bare loader.
-The engine therefore carries lib/wine/game-mode/Overwatch.app: a copy of the loader whose
+The engine therefore carries lib/wine/game-mode/GameMode.app: a copy of the loader whose
 Info.plist is the loader's embedded one plus the game category and Game Mode keys.
 ntdll starts the programs listed in WINE_GAME_MODE from it (patches/wine-ntdll-syscall-log.patch,
 game_mode_exec); the copy finds ntdll.so through argv[0], the usual loader's path.
@@ -26,20 +26,20 @@ import tempfile
 import uuid
 
 LOADER = 'lib/wine/x86_64-unix/wine'
-BUNDLE = 'lib/wine/game-mode/Overwatch.app'
+BUNDLE = 'lib/wine/game-mode/GameMode.app'
 EXECUTABLE = BUNDLE + '/Contents/MacOS/wine'
 FILES = [BUNDLE + '/Contents/Info.plist', EXECUTABLE, BUNDLE + '/Contents/_CodeSignature/CodeResources']
-IDENTIFIER = 'org.overwatch2mac.overwatch'
+IDENTIFIER = 'com.macvolvo.gamemode'
 GAME_KEYS = {
     'CFBundleIdentifier': IDENTIFIER,
-    'CFBundleName': 'Overwatch',
+    'CFBundleName': 'MacVolvo',
     'CFBundleExecutable': 'wine',
     'LSApplicationCategoryType': 'public.app-category.action-games',
     'LSSupportsGameMode': True,
     'GCSupportsGameMode': True,  # the key's name on macOS 14 and 15
     # The game process is its own app to macOS now, so its permission prompts name it.
-    'NSLocalNetworkUsageDescription': "Overwatch looks up your Mac's address on your local network when it starts.",
-    'NSMicrophoneUsageDescription': 'Overwatch uses the microphone for voice chat.',
+    'NSLocalNetworkUsageDescription': "MacVolvo looks up your Mac's address on your local network when it starts.",
+    'NSMicrophoneUsageDescription': 'MacVolvo uses the microphone for voice chat.',
 }
 LC_SEGMENT_64, LC_UUID = 0x19, 0x1b
 

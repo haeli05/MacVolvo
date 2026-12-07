@@ -203,7 +203,7 @@ static NSMutableDictionary *wineEnv(NSString *engine) {
         @"DXMT_PIPELINE_CACHE_NAMESPACE":@"macvolvo-v1",
         // Chrome flags for Steam's browser (portable_steam.h); the worker's own environment
         // can set others, for testing.
-        @"WEBHELPER_EXTRA_ARGS":NSProcessInfo.processInfo.environment[@"WEBHELPER_EXTRA_ARGS"] ?: @"--use-angle=vulkan"}];
+        @"WEBHELPER_EXTRA_ARGS":NSProcessInfo.processInfo.environment[@"WEBHELPER_EXTRA_ARGS"] ?: @"--use-angle=vulkan --disable-background-networking --renderer-process-limit=2 --wm-window-animations-disabled --animation-duration-scale=0 --enable-features=ThrottleDisplayNoneAndVisibilityHiddenCrossOriginIframes"}];
 #ifdef MACVOLVO_GPTK4
     for(NSString *key in env.allKeys)if([key hasPrefix:@"DXMT_"])[env removeObjectForKey:key];
     [env addEntriesFromDictionary:@{@"CX_ACTIVE_GRAPHICS_BACKEND":@"d3dmetal",@"CX_GRAPHICS_BACKEND":@"d3dmetal",
@@ -756,6 +756,50 @@ static void consolidatePipelineCache(const MVGame *game) {
     consolidatePipelineCacheWithIdentity(game,NSProcessInfo.processInfo.operatingSystemVersionString,device.registryID,device.name);
 }
 #endif
+/* Prune stale session logs when no Wine/Steam process is running. */
+static __attribute__((unused)) void pruneLogs(void) {
+    NSString *logsDir = join(root, @"logs");
+    NSArray<NSString *> *entries = [fm contentsOfDirectoryAtPath:logsDir error:nil];
+    if (!entries.count) return;
+    NSMutableArray<NSDictionary *> *sessionLogs = [NSMutableArray new];
+    for (NSString *name in entries) {
+        NSString *full = join(logsDir, name);
+        struct stat st;
+        if (lstat(full.fileSystemRepresentation, &st) || !S_ISREG(st.st_mode)) continue;
+        BOOL isSessionLog = [name hasPrefix:@"steam-"] && [name hasSuffix:@".log"] &&
+            ![name isEqual:@"steam-installer.log"] &&
+            ![name isEqual:@"steam-shutdown.log"] &&
+            ![name isEqual:@"steam-gpu-web-views.log"];
+        if (isSessionLog) {
+            [sessionLogs addObject:@{
+                @"path": full,
+                @"sec": @((long long)st.st_mtimespec.tv_sec),
+                @"nsec": @((long long)st.st_mtimespec.tv_nsec),
+                @"size": @((long long)st.st_size)
+            }];
+        } else if ([name hasSuffix:@".log"] && (long long)st.st_size > (64LL << 20)) {
+            unlink(full.fileSystemRepresentation);
+        }
+    }
+    [sessionLogs sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        long long secA = [a[@"sec"] longLongValue];
+        long long secB = [b[@"sec"] longLongValue];
+        if (secA != secB) return secA > secB ? NSOrderedAscending : NSOrderedDescending;
+        long long nsecA = [a[@"nsec"] longLongValue];
+        long long nsecB = [b[@"nsec"] longLongValue];
+        if (nsecA != nsecB) return nsecA > nsecB ? NSOrderedAscending : NSOrderedDescending;
+        return NSOrderedSame;
+    }];
+    NSUInteger kept = 0;
+    for (NSDictionary *entry in sessionLogs) {
+        long long size = [entry[@"size"] longLongValue];
+        if (kept < 5 && size <= (32LL << 20)) {
+            kept++;
+        } else {
+            unlink([entry[@"path"] fileSystemRepresentation]);
+        }
+    }
+}
 /* Steam can be running silently in the tray, with its window owned by CEF rather
  * than steam.exe's macOS application. Ask Steam to show its main window through
  * its normal IPC path; merely activating that macOS application cannot restore it. */
@@ -812,6 +856,7 @@ static void launchClient(BOOL diagnostic, NSString *play, NSString *fullscreen, 
     }
     if(!existing.count) {
         endSession(engine);
+        pruneLogs();
         if(!configureSteamLaunchOptions(defaults))fail(@"steam_launch_options_write_failed");
     }
     if(!configureDeadlockRenderer()) {

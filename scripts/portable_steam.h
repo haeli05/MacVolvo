@@ -15,7 +15,7 @@
  *
  * Game Mode. The engine's Wine restarts a program listed in WINE_GAME_MODE from
  * lib/wine/game-mode/<name>.app, a bundle that declares itself a game. The engine ships
- * Overwatch.app; one per game is made from it, renamed and signed ad hoc with the same
+ * GameMode.app; one per game is made from it, renamed and signed ad hoc with the same
  * entitlements. verifyRuntime leaves those generated bundles out of the manifest check. */
 
 typedef struct { NSString *key, *name, *exe, *appID, *folder, *options; } MVGame;
@@ -295,6 +295,11 @@ static BOOL configureSteamLaunchOptions(NSDictionary *defaults) {
         return YES;
     } @catch(NSException *ignored) {(void)ignored;return NO;}
 }
+static unsigned long long mvPhysicalMemoryBytes(void) {
+    NSString *override=NSProcessInfo.processInfo.environment[@"MV_TEST_PHYSICAL_MEMORY_GB"];
+    if(override.integerValue>0)return (unsigned long long)override.integerValue<<30;
+    return NSProcessInfo.processInfo.physicalMemory;
+}
 /* A renderer selected in Deadlock's Video settings is saved here, outside Steam's
  * launch options. Library launches bypass our -dx11 argument, so a saved Vulkan
  * choice would bypass DXMT. Keep those launches on the same supported renderer;
@@ -401,7 +406,7 @@ static void configureScaling(NSString *engine) {
 }
 
 static void makeGameApps(NSString *engine) {
-    NSString *dir=join(engine,@"lib/wine/game-mode"),*source=join(dir,@"Overwatch.app");
+    NSString *dir=join(engine,@"lib/wine/game-mode"),*source=join(dir,@"GameMode.app");
     if(![fm fileExistsAtPath:join(source,@"Contents/MacOS/wine")])return;
     NSString *entitlements=join(join(root,@"tmp"),@"game-mode.entitlements");
     for(NSUInteger i=0;i<mvGameCount;i++) {
@@ -436,6 +441,12 @@ static NSString *gamesProfile(NSString *profile, NSDictionary *gameOptions) {
     NSString *body=[profile substringFromIndex:NSMaxRange(start)];
     NSRange next=[body rangeOfString:@"\n["];
     if(next.location!=NSNotFound)body=[body substringToIndex:next.location+1];
+    unsigned long long ram=mvPhysicalMemoryBytes();
+    BOOL mem16GB=(ram>0 && ram<=(17ULL<<30));
+    NSString *customVRAMLine=nil;
+    if(ram>0 && ram<=(17ULL<<30))customVRAMLine=@"dxgi.customVideoMemory = 6144";
+    else if(ram>0 && ram<=(20ULL<<30))customVRAMLine=@"dxgi.customVideoMemory = 8192";
+    else if(ram>0 && ram<=(26ULL<<30))customVRAMLine=@"dxgi.customVideoMemory = 11264";
     NSMutableString *out=[[profile substringToIndex:start.location] mutableCopy];
     for(NSUInteger i=0;i<mvGameCount;i++) {
         const MVGame *game=&mvGames[i];NSDictionary *options=gameOptions[game->key];
@@ -445,19 +456,24 @@ static NSString *gamesProfile(NSString *profile, NSDictionary *gameOptions) {
             NSString *key=[[lines[j] componentsSeparatedByString:@"="][0] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
             if([key isEqual:@"dxgi.fullscreenCanvasWidth"] && width>=640 && width<=16384)lines[j]=[NSString stringWithFormat:@"%@ = %ld",key,(long)width];
             else if([key isEqual:@"dxgi.fullscreenCanvasHeight"] && height>=480 && height<=16384)lines[j]=[NSString stringWithFormat:@"%@ = %ld",key,(long)height];
-            else if([game->key isEqual:@"deadlock"] && [key isEqual:@"dxgi.presentPacing"])
+            else if([key isEqual:@"dxgi.presentPacing"])
                 lines[j]=@"dxgi.presentPacing = False";
             else if([key isEqual:@"d3d11.shaderCompilerThreads"]) {
                 NSUInteger cores=NSProcessInfo.processInfo.activeProcessorCount,workers=8;
-                if([game->key isEqual:@"cs2"])
+                if([game->key isEqual:@"cs2"]) {
                     workers=cores/2<4 ? 4 : (cores/2>8 ? 8 : cores/2);
-                else if([game->key isEqual:@"deadlock"]) {
+                    if(mem16GB && workers>4)workers=4;
+                } else if([game->key isEqual:@"deadlock"]) {
                     NSUInteger scaled=(cores*2)/3;
                     workers=scaled<4 ? 4 : (scaled>10 ? 10 : scaled);
+                    if(mem16GB && workers>6)workers=6;
                 }
                 lines[j]=[NSString stringWithFormat:@"d3d11.shaderCompilerThreads = %lu",(unsigned long)workers];
             }
         }
+        NSUInteger insertAt=(lines.count && ![lines.lastObject length]) ? lines.count-1 : lines.count;
+        [lines insertObject:@"d3d11.shaderCompilerBackgroundPriority = True" atIndex:insertAt++];
+        if(customVRAMLine)[lines insertObject:customVRAMLine atIndex:insertAt];
         [out appendFormat:@"[%@]%@\n",game->exe,[lines componentsJoinedByString:@"\n"]];
     }
     return out;

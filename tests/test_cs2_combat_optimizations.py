@@ -679,11 +679,12 @@ int main() {
         dxmt_ctx_cpp = (dxmt_src / "dxmt/dxmt_context.cpp").read_text()
         dxmt_ctx_hpp = (dxmt_src / "dxmt/dxmt_context.hpp").read_text()
 
-        # Verify single-thunk pass API declarations and exact Unix call table alignment (149..151).
+        # Verify single-thunk pass API declarations and exact Unix call table alignment (149..152).
         for sym, code in (
             ("MTLCommandBuffer_encodeRenderPass", 149),
             ("MTLCommandBuffer_encodeComputePass", 150),
             ("MTLCommandBuffer_encodeBlitPass", 151),
+            ("MetalLayer_nextDrawableWithTextureAndSize", 152),
         ):
             self.assertIn(sym, winemetal_h)
             self.assertRegex(thunks_c, rf"{sym}\([\s\S]*?UNIX_CALL\({code},\s*&params\)")
@@ -695,10 +696,11 @@ int main() {
                 for line in m.group(1).splitlines()
                 if line.strip() and not line.strip().startswith("//")
             ]
-            self.assertEqual(len(entries), 152, f"{table} entry count mismatch")
+            self.assertEqual(len(entries), 153, f"{table} entry count mismatch")
             self.assertEqual(entries[149], "&_MTLCommandBuffer_encodeRenderPass")
             self.assertEqual(entries[150], "&_MTLCommandBuffer_encodeComputePass")
             self.assertEqual(entries[151], "&_MTLCommandBuffer_encodeBlitPass")
+            self.assertEqual(entries[152], "&_MetalLayer_nextDrawableWithTextureAndSize")
 
         # Verify zero-atomic SRV buffer pointer check and enlarged L1 PSO caches.
         self.assertIn("stage.SRVs.at(slot).SRV->buffer_ == raw_buffer", ctx_imm)
@@ -723,6 +725,148 @@ int main() {
         self.assertNotIn("c1.load_action == WMTLoadActionDontCare", dxmt_ctx_cpp)
         self.assertNotIn("r1->depth.load_action == WMTLoadActionDontCare", dxmt_ctx_cpp)
         self.assertNotIn("r1->stencil.load_action == WMTLoadActionDontCare", dxmt_ctx_cpp)
+
+    def test_pass4_native_gameplay_optimizations(self):
+        dxmt_root = ROOT / "runtime/source/dxmt"
+        dxmt_src = dxmt_root / "src"
+        meson_txt = (dxmt_root / "meson.build").read_text()
+        cmdq_hpp = (dxmt_src / "dxmt/dxmt_command_queue.hpp").read_text()
+        cmdq_cpp = (dxmt_src / "dxmt/dxmt_command_queue.cpp").read_text()
+        res_hpp = (dxmt_src / "dxmt/dxmt_residency.hpp").read_text()
+        ctx_imm = (dxmt_src / "d3d11/d3d11_context_imm.cpp").read_text()
+        query_cpp = (dxmt_src / "d3d11/d3d11_query.cpp").read_text()
+        occ_hpp = (dxmt_src / "dxmt/dxmt_occlusion_query.hpp").read_text()
+        rlog_hpp = (dxmt_src / "dxmt/dxmt_resource_log.hpp").read_text()
+        unix_c = (dxmt_src / "winemetal/unix/winemetal_unix.c").read_text()
+
+        # 1. DXMT ResidencySet, member init order, remove-before-add ordering, x86-64-v3, 16KB pages, Map & Query.
+        self.assertIn("-DDXMT_PAGE_SIZE=16384", meson_txt)
+        self.assertIn("-march=x86-64-v3", meson_txt)
+        self.assertIn("[set requestResidency];", unix_c)
+        self.assertIn("uint32_t residency_queue_id = 0;", res_hpp)
+        self.assertLess(
+            cmdq_hpp.index("pending_residency_removes_;"),
+            cmdq_hpp.index("uint32_t residency_queue_id_ = 0;"),
+            "pending_residency_removes_ must be declared before residency_queue_id_ to avoid init-order UB",
+        )
+        self.assertLess(
+            cmdq_cpp.index("residency_set_.removeAllocations("),
+            cmdq_cpp.index("residency_set_.addAllocations("),
+            "flushResidencySet must remove stale allocations before adding live allocations",
+        )
+        self.assertIn("BufferAllocation *raw_alloc = dynamic->immediateName().ptr();", ctx_imm)
+        self.assertIn("query_->reset();", query_cpp)
+        self.assertIn("std::atomic<uint64_t> cached_value_{~0ull};", occ_hpp)
+        self.assertIn("g_resource_telemetry_state.load(std::memory_order_relaxed)", rlog_hpp)
+
+        # 2. Wine msync & CoreAudio patches + pinned SHA-256 verification in build scripts.
+        server_patch = (ROOT / "patches/wine-server-registry-save.patch").read_text()
+        ntdll_patch = (ROOT / "patches/wine-ntdll-syscall-log.patch").read_text()
+        audio_patch = (ROOT / "patches/wine-coreaudio-underrun.patch").read_text()
+        self.assertIn("if (i > 0) unregister_wait( &receive_message, tid, i );", server_patch)
+        self.assertIn("#define MAX_POOL_NODES 0x100000", server_patch)
+        self.assertIn("limits.mpl_qlimit = MACH_PORT_QLIMIT_MAX;", server_patch)
+        self.assertIn("server_remove_wait( msgh_id, objs, objs_shm, alert_obj, alert_obj_shm, count );", ntdll_patch)
+        self.assertIn("kAudioUnitSampleRateConverterComplexity_Normal", audio_patch)
+        self.assertIn("kRenderQuality_Medium", audio_patch)
+
+        # 3. Launcher webhelper priority/throttling, log pruning, and scrollable update sheets.
+        wrapper_c = (ROOT / "scripts/webhelper_wrapper.c").read_text()
+        setup_m = (ROOT / "scripts/portable_setup.m").read_text()
+        sheets_swift = (ROOT / "app/Sources/UtilitySheets.swift").read_text()
+        self.assertIn("CREATE_SUSPENDED | BELOW_NORMAL_PRIORITY_CLASS", wrapper_c)
+        self.assertIn("ThrottleDisplayNoneAndVisibilityHiddenCrossOriginIframes", setup_m)
+        self.assertIn("pruneLogs(void)", setup_m)
+        self.assertIn("private var maxNotesHeight:CGFloat", sheets_swift)
+        self.assertIn("private var maxItemsHeight:CGFloat", sheets_swift)
+
+        # 4. Pass 2 optimizations: 3-state futex tid_alert, Present screen-epoch cache, 1-thunk nextDrawable, lazy IsIconic, ScopedFastMath, README v1.4.
+        swapchain_cpp = (dxmt_src / "d3d11/d3d11_swapchain.cpp").read_text()
+        presenter_cpp = (dxmt_src / "dxmt/dxmt_presenter.cpp").read_text()
+        conv_hpp = (dxmt_src / "airconv/nt/dxbc_converter_base.hpp").read_text()
+        conv_cpp = (dxmt_src / "airconv/nt/dxbc_converter_base.cpp").read_text()
+        readme_md = (ROOT / "README.md").read_text()
+        self.assertIn("use_3state_tid_alert()", ntdll_patch)
+        self.assertIn("if (InterlockedExchange( futex, 1 ) == 2)", ntdll_patch)
+        self.assertIn("g_layer_screen_cache", unix_c)
+        self.assertNotIn("NSWindowDidMoveNotification", unix_c)
+        self.assertIn("layer_.nextDrawable(drawable_texture, dst_width, dst_height)", presenter_cpp)
+        self.assertIn("const bool check_minimized =", swapchain_cpp)
+        self.assertIn("class [[nodiscard]] ScopedFastMath", conv_hpp)
+        self.assertNotIn("std::make_unique<llvm::IRBuilder<>::FastMathFlagGuard>", conv_cpp)
+        self.assertIn("[v1.5 release notes](docs/releases/v1.5.md)", readme_md)
+        self.assertNotIn("v1.2 release notes", readme_md)
+
+        # 5. Pass 3 optimizations: cached D3D11 shader/layout reflection, MTLBuffer slot dedup, QPC 1:1 fast path,
+        # conditional getsockopt(SO_TYPE), 2000Hz WineEventQueue pipe coalescing, and nsiproxy NET_RT_IFLIST cache.
+        state_hpp = (dxmt_src / "d3d11/d3d11_context_state.hpp").read_text()
+        deptrack_hpp = (dxmt_src / "dxmt/dxmt_deptrack.hpp").read_text()
+        winemac_patch = (ROOT / "patches/wine-winemac-activation.patch").read_text()
+        nsiproxy_patch = (ROOT / "patches/wine-nsiproxy-iflist-cache.patch").read_text()
+        self.assertIn("const MTL_SHADER_REFLECTION *Reflection = nullptr;", state_hpp)
+        self.assertIn("uint32_t InputSlotMask = 0;", state_hpp)
+        self.assertIn("current_vb_buf[body->index] == body->buffer", unix_c)
+        self.assertIn("current_fb_buf[body->index] == body->buffer", unix_c)
+        self.assertIn("fn_set_vp(encoder, @selector(setViewport:), u.dst);", unix_c)
+        self.assertIn("diff |= (~storage_[i] & set.storage_[i]);", deptrack_hpp)
+        self.assertIn("return mach_continuous_time() / 100;", ntdll_patch)
+        self.assertIn("if (async->addr)", ntdll_patch)
+        self.assertIn("pipe_signaled", winemac_patch)
+        self.assertIn("refresh_iflist_cache", nsiproxy_patch)
+
+        # 6. Pass 4 FPS optimizations: cross-argbuf merge, cached altViewId, cached OM formats & SOLayout,
+        # hazard fast-skip, fast NtDelayExecution, interactive ABOVE_NORMAL QoS, and dxgi.presentPacing off for all games.
+        dxmt_ctx_hpp = (dxmt_src / "dxmt/dxmt_context.hpp").read_text()
+        dxmt_ctx_cpp = (dxmt_src / "dxmt/dxmt_context.cpp").read_text()
+        binding_hpp = (dxmt_src / "dxmt/dxmt_binding_set.hpp").read_text()
+        ctx_impl = (dxmt_src / "d3d11/d3d11_context_impl.cpp").read_text()
+        portable_steam_h = (ROOT / "scripts/portable_steam.h").read_text()
+        self.assertIn("DXMT_CROSS_ARGBUF_MERGE", dxmt_ctx_cpp)
+        self.assertIn("altViewId", dxmt_ctx_hpp)
+        self.assertIn("altViewId", dxmt_ctx_cpp)
+        self.assertIn("RTVFormats", state_hpp)
+        self.assertIn("RTVFormats", ctx_impl)
+        self.assertIn("SOLayout", state_hpp)
+        self.assertIn("any_hazard", binding_hpp)
+        self.assertIn("any_hazard", ctx_impl)
+        self.assertIn("use_fast_delay_exec", ntdll_patch)
+        self.assertIn("use_interactive_above_normal_qos", server_patch)
+        self.assertIn('else if([key isEqual:@"dxgi.presentPacing"])', portable_steam_h)
+
+        # 7. v1.5 CS2 M5 16GB optimizations & social Share UI.
+        ring_hpp = (dxmt_src / "dxmt/dxmt_ring_bump_allocator.hpp").read_text()
+        pipeline_cpp = (dxmt_src / "d3d11/d3d11_pipeline_cache.cpp").read_text()
+        whats_new_swift = (ROOT / "app/Sources/WhatsNew.swift").read_text()
+        links_swift = (ROOT / "app/Sources/ProjectLinks.swift").read_text()
+        setup_view_swift = (ROOT / "app/Sources/SetupView.swift").read_text()
+        self.assertIn("signal_present_semaphore_", cmdq_hpp)
+        self.assertIn("signal_present_semaphore_", cmdq_cpp)
+        self.assertIn("signal_present_semaphore_", swapchain_cpp)
+        self.assertIn("blocks.pop_front()", ring_hpp)
+        self.assertIn("shaderCompilerBackgroundPriority", pipeline_cpp)
+        self.assertIn("shaderCompilerBackgroundPriority", portable_steam_h)
+        self.assertIn("dxgi.customVideoMemory = 6144", portable_steam_h)
+        self.assertIn("banned on r/macgaming", whats_new_swift)
+        self.assertIn("WhatsNew.announcement", links_swift)
+        self.assertIn("WhatsNew.announcement", sheets_swift)
+        self.assertIn("ShareMacVolvoButton", links_swift)
+        self.assertIn("ShareMacVolvoButton", setup_view_swift)
+        self.assertIn("ShareMacVolvoButton", sheets_swift)
+
+        # 8. Sweep-2 cross-game Unified Memory optimizations (CS2 & Deadlock).
+        dynamic_hpp = (dxmt_src / "dxmt/dxmt_dynamic.hpp").read_text()
+        dynamic_cpp = (dxmt_src / "dxmt/dxmt_dynamic.cpp").read_text()
+        staging_hpp = (dxmt_src / "dxmt/dxmt_staging.hpp").read_text()
+        staging_cpp = (dxmt_src / "dxmt/dxmt_staging.cpp").read_text()
+        pipeline_cache_c = (dxmt_src / "winemetal/unix/pipeline_cache.c").read_text()
+        self.assertIn("std::deque<QueueEntry> pool_;", dynamic_hpp)
+        self.assertIn("pool_.pop_front();", dynamic_cpp)
+        self.assertIn("std::deque<QueueEntry> pool_;", staging_hpp)
+        self.assertIn("buffer_pool[pool_.front().id] = nullptr;", staging_cpp)
+        self.assertIn("kMaxGlobalPreparedBitcode = 512;", pipeline_cpp)
+        self.assertIn("if (!_logPath) return;", pipeline_cache_c)
+        self.assertIn("dxgi.customVideoMemory = 8192", portable_steam_h)
+        self.assertIn("dxgi.customVideoMemory = 11264", portable_steam_h)
 
 
 if __name__ == "__main__":

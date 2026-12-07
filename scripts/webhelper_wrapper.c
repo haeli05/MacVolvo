@@ -55,7 +55,12 @@ int wmain(void)
         HeapFree(GetProcessHeap(), 0, cmd);
         return 1;
     }
-    if (!CreateProcessW(path, cmd, NULL, NULL, TRUE, CREATE_SUSPENDED, NULL, NULL, &si, &pi)) {
+    WCHAR normal_prio[4] = L"";
+    DWORD creation_flags = CREATE_SUSPENDED | BELOW_NORMAL_PRIORITY_CLASS;
+    if (GetEnvironmentVariableW(L"WEBHELPER_NORMAL_PRIORITY", normal_prio, (DWORD)(sizeof(normal_prio) / sizeof(*normal_prio))) == 1 &&
+        normal_prio[0] == L'1')
+        creation_flags = CREATE_SUSPENDED;
+    if (!CreateProcessW(path, cmd, NULL, NULL, TRUE, creation_flags, NULL, NULL, &si, &pi)) {
         CloseHandle(job);
         HeapFree(GetProcessHeap(), 0, cmd);
         return 1;

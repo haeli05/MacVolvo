@@ -82,7 +82,7 @@ class DisplaySetup(setup.NativeSetup):
             self.call('launch',*options,success=False)  # the fixture runtime cannot start Wine
             return [str(setup.Path(line).resolve()) for line in seen.read_text().splitlines()]
         self.assertEqual(arguments(),[str(self.root)])
-        app=engine/'lib/wine/game-mode/Overwatch.app'
+        app=engine/'lib/wine/game-mode/GameMode.app'
         (app/'Contents').mkdir(parents=True);(app/'Contents/Info.plist').write_text('<plist/>')
         self.assertEqual(arguments(),[str(self.root),str(app)])
         self.assertEqual(arguments('--game-mode','0'),[str(self.root)])

@@ -75,7 +75,7 @@ def build(work,tools,jobs,signing=SIGNING):
     else:run('git','apply','--reverse','--check',cs2_combat,cwd=source)
     # Cross-game unified-memory, TBDR, & encoder performance optimizations (CS2 + Deadlock).
     unified_perf=ROOT/'patches/dxmt-unified-memory-and-encoder-perf.patch'
-    if hashlib.sha256(unified_perf.read_bytes()).hexdigest()!='b3b38d317707959bc386466750771af014d33e406805c03154a5ebd51860e155':raise ValueError('Unified-memory & encoder perf patch changed')
+    if hashlib.sha256(unified_perf.read_bytes()).hexdigest()!='63a64fec5d93cd4d568965acf6be1f50f385e79f98dac2ac642d67f83f7159d4':raise ValueError('Unified-memory & encoder perf patch changed')
     check=subprocess.run(['git','apply','--check',str(unified_perf)],cwd=source,capture_output=True)
     if check.returncode==0:run('git','apply',unified_perf,cwd=source)
     else:run('git','apply','--reverse','--check',unified_perf,cwd=source)

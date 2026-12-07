@@ -5,27 +5,23 @@
 A Mac launcher built on [Recall](https://github.com/AsherJN/recall).
 Install Steam, choose your game, and play through Wine and DXMT.
 
-## [⬇ MacVolvo v1.4 · DXMT](https://github.com/haeli05/MacVolvo/releases/download/v1.4/MacVolvo-1.4.dmg) · [⬇ MacVolvo GPTK4](https://github.com/haeli05/MacVolvo/releases/download/v1.0-gptk4-eval.1/MacVolvo-GPTK4-1.0.dmg)
+## [⬇ MacVolvo v1.5 · DXMT](https://github.com/haeli05/MacVolvo/releases/download/v1.5/MacVolvo-1.5.dmg)
 
-Both downloads are Developer ID signed, Apple notarized and stapled.
-
-**MacVolvo GPTK4** is a separate evaluation app using Apple's D3DMetal 4.0 beta 3
-for DirectX 11. It has its own Steam setup and does not automatically import
-existing games. No FPS improvement over the original app has been established.
-See the [GPTK4 release notes](docs/releases/v1.0-gptk4-eval.1.md).
+Developer ID signed, Apple notarized and stapled.
 
 [Introduction](https://haeli05.github.io/MacVolvo/) ·
 [Downloads & releases](https://github.com/haeli05/MacVolvo/releases) ·
 [Report a bug](https://github.com/haeli05/MacVolvo/issues) ·
 [Sponsor on GitHub](https://github.com/sponsors/haeli05)
 
-> **v1.4.** Cross-game Apple Silicon unified-memory and Metal encoder overhaul in DXMT
-> (`StorageModeShared` staging + direct `memcpy`, 32-chunk upload queue, fused single-thunk
-> Render/Compute/Blit pass submission, direct Obj-C `IMP` + state caching, devirtualized
-> `CommandList`, multi-slot D3D11 binding batching, 512/128 L1 PSO caches, and TBDR
-> `LoadActionClear` store-action downgrades), Deadlock CoreAudio mic/underrun fixes,
-> launch intro splash, FAQ update, and updated license terms.
-> Read the [release notes](docs/releases/v1.4.md) before downloading.
+> **v1.5.** CS2 M5 & 16 GB lag, memory, and input-latency overhaul: GPU-completion
+> waitable-swapchain signaling with strict 1-frame latency clamping, MRU staging block
+> reclamation in DXMT (`RingBumpState`), 16 GB unified-memory VRAM budget caps
+> (`2/3` default working set + `6144 MB` on 16 GB Macs), E-core background shader
+> compilation (`d3d11.shaderCompilerBackgroundPriority`), zero-holdoff `winemac.so`
+> raw mouse delivery (`raw_interval = 0`), Pass 4 DXMT TBDR & Wine FPS engine boosts,
+> Steam CEF renderer caps, and an in-app social Share button.
+> Read the [release notes](docs/releases/v1.5.md) before downloading.
 >
 > **Support MacVolvo:** [GitHub Sponsors](https://github.com/sponsors/haeli05) · ETH / EVM tokens: `0xF9E02474ae3A1615Aa64B4Ce6B1e9fdA0196358e`
 
@@ -91,14 +87,16 @@ an account you're prepared to take that risk with.
   resolution that fits your display before trying the in-game settings again.
 - **Steam store/profile flicker:** pages may flicker while loading.
 
-See [v1.2 release notes](docs/releases/v1.2.md) for the current validation limits.
+See [v1.5 release notes](docs/releases/v1.5.md) for the current validation limits.
 
 ## Building from source
 
 See [build instructions](docs/BUILDING.md) and the [architecture notes](app/ARCHITECTURE.md).
-MacVolvo uses Recall 1.3.0's runtime with a mouse timing fix; the MacVolvo-specific pieces are the Steam
-worker (`scripts/portable_steam.h`), the Steam window fix (`scripts/webhelper_wrapper.c`) and
-the app. [docs/HANDOFF.md](docs/HANDOFF.md) records how the Steam window fix was found.
+MacVolvo builds a custom CrossOver 26.3 Wine + DXMT runtime tuned for Apple Silicon unified
+memory, `WINEMSYNC`, CoreAudio low-latency voice/render, and raw-input mouselook; the
+launcher-specific pieces are the native setup/Steam worker (`scripts/portable_setup.m`,
+`scripts/portable_steam.h`), the Steam CEF wrapper (`scripts/webhelper_wrapper.c`), and the
+macOS app (`app/`). [docs/HANDOFF.md](docs/HANDOFF.md) records how the Steam window fix was found.
 
 ## Credits and license
 
@@ -107,8 +105,8 @@ Nelson. It uses Wine from CodeWeavers' published CrossOver sources, DXMT by Feif
 NerRobDog's fork, and Soju's runtime build recipe.
 
 MacVolvo's original code, modifications, and assets are licensed under the
-[MacVolvo License](LICENSE): **no copying, modification, or redistribution
-without a $1,000 USD license fee and attribution**. Upstream
+[MacVolvo License](LICENSE): **any commercial use is strictly forbidden without an
+explicit written license and accreditation with [haeli05](https://github.com/haeli05)**. Upstream
 [Recall](https://github.com/AsherJN/recall) portions remain under
 [Apache 2.0](licenses/PROJECT-APACHE-2.0); dependencies and patches (including
 Wine and DXMT) keep their own licenses; see the

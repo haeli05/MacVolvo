@@ -492,6 +492,83 @@ index 494e056..37771dd 100644
      if (names && names[num])
          TRACE_(syscall)( "\1SysRet   %s() retval=%08lx\n", names[num], retval );
      else
+diff --git a/dlls/ntdll/unix/msync.c b/dlls/ntdll/unix/msync.c
+index ae46bf3..97b746b 100644
+--- a/dlls/ntdll/unix/msync.c
++++ b/dlls/ntdll/unix/msync.c
+@@ -218,7 +218,7 @@ static const mach_msg_bits_t msgh_bits_send = MACH_MSGH_BITS_REMOTE(MACH_MSG_TYP
+ static inline mach_msg_return_t server_register_wait( unsigned int msgh_id, const int *objs,
+                                 void **objs_shm, int alert_obj, void *alert_obj_shm, int count )
+ {
+-    int i, is_mutex;
++    int i, is_mutex, msg_count = count;
+     mach_msg_return_t mr;
+     __thread static mach_register_message_t message;
+ 
+@@ -239,18 +239,34 @@ static inline mach_msg_return_t server_register_wait( unsigned int msgh_id, cons
+     {
+         struct event *obj = (struct event *)alert_obj_shm;
+ 
+-        message.shm_idx[count++] = alert_obj;
++        message.shm_idx[msg_count++] = alert_obj;
+         __atomic_add_fetch( &obj->multiple_waiters, 1, __ATOMIC_SEQ_CST);
+     }
+ 
+     message.header.msgh_size = sizeof(mach_msg_header_t) +
+-                               count * sizeof(unsigned int);
++                               msg_count * sizeof(unsigned int);
+ 
+     mr = mach_msg2( (mach_msg_header_t *)&message, MACH_SEND_MSG, message.header.msgh_size,
+                      0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, 0 );
+ 
+     if (mr != MACH_MSG_SUCCESS)
++    {
++        for (i = 0; i < count; i++)
++        {
++            struct event *obj = (struct event *)objs_shm[i];
++            int refs = __atomic_sub_fetch( &obj->multiple_waiters, 1, __ATOMIC_SEQ_CST );
++            if (refs < 0)
++                __atomic_store_n( &obj->multiple_waiters, 0, __ATOMIC_SEQ_CST );
++        }
++        if (alert_obj)
++        {
++            struct event *obj = (struct event *)alert_obj_shm;
++            int refs = __atomic_sub_fetch( &obj->multiple_waiters, 1, __ATOMIC_SEQ_CST );
++            if (refs < 0)
++                __atomic_store_n( &obj->multiple_waiters, 0, __ATOMIC_SEQ_CST );
++        }
+         ERR("Failed to send server register wait: %#x\n", mr);
++    }
+ 
+     return mr;
+ }
+@@ -366,6 +382,9 @@ static NTSTATUS msync_wait_multiple( const int *objs, void **objs_shm, int alert
+     unsigned int msgh_id;
+     int total_count = count + (alert_obj ? 1 : 0);
+ 
++    if (check_shm_contention( objs_shm, alert_obj_shm, count, tid ))
++        return STATUS_PENDING;
++
+     __atomic_store_n( addr, 2, __ATOMIC_RELEASE );
+     msgh_id = (tid << 8) | total_count;
+     mr = server_register_wait( msgh_id, objs, objs_shm, alert_obj, alert_obj_shm, count );
+@@ -377,15 +396,7 @@ static NTSTATUS msync_wait_multiple( const int *objs, void **objs_shm, int alert
+     {
+         if (check_shm_contention( objs_shm, alert_obj_shm, count, tid ))
+         {
+-            int i;
+-            for (i = 0; i < count; i++)
+-            {
+-                struct event *obj = (struct event *)objs_shm[i];
+-
+-                int refs = __atomic_sub_fetch( &obj->multiple_waiters, 1, __ATOMIC_SEQ_CST);
+-                if (refs < 0)
+-                    __atomic_store_n( &obj->multiple_waiters, 0, __ATOMIC_SEQ_CST);
+-            }
++            server_remove_wait( msgh_id, objs, objs_shm, alert_obj, alert_obj_shm, count );
+             return STATUS_PENDING;
+         }
+     }
 diff --git a/dlls/ntdll/unix/server.c b/dlls/ntdll/unix/server.c
 index 1e77a4e..6bc8602 100644
 --- a/dlls/ntdll/unix/server.c
@@ -562,6 +639,282 @@ index 91926a8..9e349a6 100644
      if (is_inside_syscall( RSP_sig(ucontext) ))
      {
          struct syscall_frame *frame = get_syscall_frame();
+diff --git a/dlls/ntdll/unix/socket.c b/dlls/ntdll/unix/socket.c
+index 62b5f3a..c6884e4 100644
+--- a/dlls/ntdll/unix/socket.c
++++ b/dlls/ntdll/unix/socket.c
+@@ -1043,47 +1043,49 @@ static NTSTATUS try_send( int fd, struct async_send_ioctl *async )
+     union unix_sockaddr unix_addr;
+     struct msghdr hdr;
+     int attempt = 0;
+-    int sock_type;
+-    socklen_t len = sizeof(sock_type);
+     ssize_t ret;
+ 
+-    getsockopt(fd, SOL_SOCKET, SO_TYPE, &sock_type, &len);
+-
+     memset( &hdr, 0, sizeof(hdr) );
+-    if (async->addr && sock_type != SOCK_STREAM)
++    if (async->addr)
+     {
+-        hdr.msg_name = &unix_addr;
+-        hdr.msg_namelen = sockaddr_to_unix( async->addr, async->addr_len, &unix_addr );
+-        if (!hdr.msg_namelen)
+-        {
+-            ERR( "failed to convert address\n" );
+-            return STATUS_ACCESS_VIOLATION;
+-        }
+-        if (sock_type == SOCK_DGRAM && ((unix_addr.addr.sa_family == AF_INET && !unix_addr.in.sin_port)
+-            || (unix_addr.addr.sa_family == AF_INET6 && !unix_addr.in6.sin6_port)))
+-        {
+-            /* Sending to port 0 succeeds on Windows. Use 'discard' service instead so sendmsg() works on Unix
+-             * while still goes through other parameters validation. */
+-            WARN( "Trying to use destination port 0, substituing 9.\n" );
+-            unix_addr.in.sin_port = htons( 9 );
+-        }
++        int sock_type = 0;
++        socklen_t len = sizeof(sock_type);
++        getsockopt( fd, SOL_SOCKET, SO_TYPE, &sock_type, &len );
++        if (sock_type != SOCK_STREAM)
++        {
++            hdr.msg_name = &unix_addr;
++            hdr.msg_namelen = sockaddr_to_unix( async->addr, async->addr_len, &unix_addr );
++            if (!hdr.msg_namelen)
++            {
++                ERR( "failed to convert address\n" );
++                return STATUS_ACCESS_VIOLATION;
++            }
++            if (sock_type == SOCK_DGRAM && ((unix_addr.addr.sa_family == AF_INET && !unix_addr.in.sin_port)
++                || (unix_addr.addr.sa_family == AF_INET6 && !unix_addr.in6.sin6_port)))
++            {
++                /* Sending to port 0 succeeds on Windows. Use 'discard' service instead so sendmsg() works on Unix
++                 * while still goes through other parameters validation. */
++                WARN( "Trying to use destination port 0, substituing 9.\n" );
++                unix_addr.in.sin_port = htons( 9 );
++            }
+ 
+ #if defined(HAS_IPX) && defined(SOL_IPX)
+-        if (async->addr->sa_family == WS_AF_IPX)
+-        {
+-            int type;
+-            socklen_t len = sizeof(type);
+-
+-            /* The packet type is stored at the IPX socket level. At least the
+-             * linux kernel seems to do something with it in case hdr.msg_name
+-             * is NULL. Nonetheless we can use it to store the packet type, and
+-             * then we can retrieve it using getsockopt. After that we can set
+-             * the IPX type in the sockaddr_ipx structure with the stored value.
+-             */
+-            if (getsockopt(fd, SOL_IPX, IPX_TYPE, &type, &len) >= 0)
+-                unix_addr.ipx.sipx_type = type;
+-        }
++            if (async->addr->sa_family == WS_AF_IPX)
++            {
++                int type;
++                socklen_t ipx_len = sizeof(type);
++
++                /* The packet type is stored at the IPX socket level. At least the
++                 * linux kernel seems to do something with it in case hdr.msg_name
++                 * is NULL. Nonetheless we can use it to store the packet type, and
++                 * then we can retrieve it using getsockopt. After that we can set
++                 * the IPX type in the sockaddr_ipx structure with the stored value.
++                 */
++                if (getsockopt(fd, SOL_IPX, IPX_TYPE, &type, &ipx_len) >= 0)
++                    unix_addr.ipx.sipx_type = type;
++            }
+ #endif
++        }
+     }
+ 
+     hdr.msg_iov = async->iov + async->iov_cursor;
+diff --git a/dlls/ntdll/unix/sync.c b/dlls/ntdll/unix/sync.c
+index 4dfef6b..adb56a4 100644
+--- a/dlls/ntdll/unix/sync.c
++++ b/dlls/ntdll/unix/sync.c
+@@ -55,6 +55,7 @@
+ #include <stdlib.h>
+ #include <time.h>
+ #ifdef __APPLE__
++# include <mach/mach.h>
+ # include <mach/mach_time.h>
+ #endif
+ #ifdef HAVE_KQUEUE
+@@ -94,8 +95,16 @@ static inline ULONGLONG monotonic_counter(void)
+ #ifdef __APPLE__
+     static mach_timebase_info_data_t timebase;
+ 
+-    if (!timebase.denom) mach_timebase_info( &timebase );
+-    return mach_continuous_time() * timebase.numer / timebase.denom / 100;
++    if (__builtin_expect( !__atomic_load_n( &timebase.denom, __ATOMIC_ACQUIRE ), 0 ))
++    {
++        mach_timebase_info_data_t info;
++        mach_timebase_info( &info );
++        timebase.numer = info.numer;
++        __atomic_store_n( &timebase.denom, info.denom, __ATOMIC_RELEASE );
++    }
++    if (__builtin_expect( timebase.numer == 1 && timebase.denom == 1, 1 ))
++        return mach_continuous_time() / 100;
++    return ((unsigned __int128)mach_continuous_time() * timebase.numer) / ((ULONGLONG)timebase.denom * 100);
+ #elif defined(HAVE_CLOCK_GETTIME)
+     struct timespec ts;
+ #ifdef CLOCK_BOOTTIME
+@@ -2570,6 +2579,18 @@ NTSTATUS WINAPI NtYieldExecution(void)
+ }
+ 
+ 
++static BOOL use_fast_delay_exec(void)
++{
++    static int cached = -1;
++    if (cached < 0)
++    {
++        const char *v = getenv("WINE_LEGACY_DELAY_EXEC");
++        cached = !(v && v[0] == '1' && v[1] == '\0');
++    }
++    return cached;
++}
++
++
+ /******************************************************************
+  *		NtDelayExecution (NTDLL.@)
+  */
+@@ -2591,6 +2612,42 @@ NTSTATUS WINAPI NtDelayExecution( BOOLEAN alertable, const LARGE_INTEGER *timeou
+     {
+         for (;;) select( 0, NULL, NULL, NULL, NULL );
+     }
++    else if (use_fast_delay_exec() && timeout->QuadPart <= 0)
++    {
++        if (timeout->QuadPart == 0)
++            return NtYieldExecution();
++#ifdef __APPLE__
++        {
++            static mach_timebase_info_data_t delay_tb;
++            ULONGLONG ticks = -(ULONGLONG)timeout->QuadPart;
++            if (__builtin_expect( !__atomic_load_n( &delay_tb.denom, __ATOMIC_ACQUIRE ), 0 ))
++            {
++                mach_timebase_info_data_t info;
++                mach_timebase_info( &info );
++                delay_tb.numer = info.numer;
++                __atomic_store_n( &delay_tb.denom, info.denom, __ATOMIC_RELEASE );
++            }
++            if (ticks <= (~(ULONGLONG)0) / 100000ULL)
++            {
++                uint64_t ns = (uint64_t)ticks * 100ULL;
++                uint64_t mach_ticks = (__builtin_expect( delay_tb.numer == delay_tb.denom, 1 ))
++                    ? ns
++                    : (uint64_t)(((unsigned __int128)ns * delay_tb.denom) / delay_tb.numer);
++                uint64_t deadline = mach_absolute_time() + mach_ticks;
++                while (mach_wait_until( deadline ) == KERN_ABORTED) {}
++                return STATUS_SUCCESS;
++            }
++        }
++#endif
++        {
++            ULONGLONG ticks = -(ULONGLONG)timeout->QuadPart;
++            struct timespec req, rem;
++            req.tv_sec = (time_t)(ticks / 10000000ULL);
++            req.tv_nsec = (long)((ticks % 10000000ULL) * 100ULL);
++            while (nanosleep( &req, &rem ) == -1 && errno == EINTR) req = rem;
++            return STATUS_SUCCESS;
++        }
++    }
+     else
+     {
+         LARGE_INTEGER now;
+@@ -3673,6 +3730,22 @@ NTSTATUS WINAPI NtAlertMultipleThreadByThreadId( HANDLE *tids, ULONG count, void
+ }
+ 
+ 
++#ifdef USE_FUTEX
++static BOOL use_3state_tid_alert(void)
++{
++    static int enabled = -1;
++    int val = __atomic_load_n( &enabled, __ATOMIC_RELAXED );
++
++    if (val == -1)
++    {
++        const char *env = getenv( "WINE_2STATE_TID_ALERT" );
++        val = !(env && env[0] == '1' && env[1] == '\0');
++        __atomic_store_n( &enabled, val, __ATOMIC_RELAXED );
++    }
++    return val != 0;
++}
++#endif
++
+ /***********************************************************************
+  *             NtAlertThreadByThreadId (NTDLL.@)
+  */
+@@ -3687,6 +3760,12 @@ NTSTATUS WINAPI NtAlertThreadByThreadId( HANDLE tid )
+ #ifdef USE_FUTEX
+     {
+         LONG *futex = &entry->futex;
++        if (use_3state_tid_alert())
++        {
++            if (InterlockedExchange( futex, 1 ) == 2)
++                futex_wake_one( futex );
++            return STATUS_SUCCESS;
++        }
+         if (!InterlockedExchange( futex, 1 ))
+             futex_wake_one( futex );
+         return STATUS_SUCCESS;
+@@ -3749,9 +3828,57 @@ NTSTATUS WINAPI NtWaitForAlertByThreadId( const void *address, const LARGE_INTEG
+ #ifdef USE_FUTEX
+     {
+         LONG *futex = &entry->futex;
+-        ULONGLONG end;
++        ULONGLONG end = 0;
+         int ret;
+ 
++        if (use_3state_tid_alert())
++        {
++            if (InterlockedCompareExchange( futex, 0, 1 ) == 1)
++                return STATUS_ALERTED;
++
++            if (timeout)
++            {
++                if (timeout->QuadPart == TIMEOUT_INFINITE)
++                    timeout = NULL;
++                else
++                    end = get_absolute_timeout( timeout );
++            }
++
++            for (;;)
++            {
++                struct timespec timespec;
++
++                if (timeout)
++                {
++                    LONGLONG timeleft = update_timeout( end );
++                    if (!timeleft)
++                        return (InterlockedExchange( futex, 0 ) == 1) ? STATUS_ALERTED : STATUS_TIMEOUT;
++                    timespec.tv_sec = timeleft / (ULONGLONG)TICKSPERSEC;
++                    timespec.tv_nsec = (timeleft % TICKSPERSEC) * 100;
++                }
++
++                if (InterlockedCompareExchange( futex, 2, 0 ) == 1)
++                {
++                    InterlockedCompareExchange( futex, 0, 1 );
++                    return STATUS_ALERTED;
++                }
++
++                ret = futex_wait( futex, 2, timeout ? &timespec : NULL );
++                if (InterlockedCompareExchange( futex, 0, 1 ) == 1)
++                    return STATUS_ALERTED;
++
++                if (ret == -1 && errno == ETIMEDOUT)
++                {
++                    if (InterlockedCompareExchange( futex, 0, 2 ) == 1)
++                    {
++                        InterlockedCompareExchange( futex, 0, 1 );
++                        return STATUS_ALERTED;
++                    }
++                    return STATUS_TIMEOUT;
++                }
++            }
++        }
++
+         if (timeout)
+         {
+             if (timeout->QuadPart == TIMEOUT_INFINITE)
 diff --git a/dlls/ntdll/unix/thread.c b/dlls/ntdll/unix/thread.c
 index f1324c7..27c086f 100644
 --- a/dlls/ntdll/unix/thread.c
