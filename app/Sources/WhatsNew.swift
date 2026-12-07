@@ -1,15 +1,13 @@
 // Offline release notes, also available from Help.
 enum WhatsNew {
-    static let version="1.5"
+    static let version="1.6"
     static let announcement="We have been banned on r/macgaming! Crossover mods hates us for giving this away for free while their $100/y bloatware can't shoot without lag. Share with your friends"
     static let items:[(symbol:String, title:String, detail:String)]=[
-        ("bolt.fill","CS2 M5 & 16 GB lag, memory & input-latency overhaul",
-         "Signals DXGI waitable swapchains on actual Metal GPU completion with strict 1-frame latency clamping, switches DXMT ring, dynamic, and staging allocators to MRU reuse with idle burst eviction so excess buffers free back to macOS, bounds prepared shader handover (512 global) and skips 1 Hz idle cache summaries, sets proportional 16/18/24 GB unified-memory VRAM budgets, moves live shader compilation onto Apple Silicon E-cores, delivers raw mouse reports with zero timer holdoff, and limits background Steam CEF renderers."),
-        ("gauge.with.dots.needle.67percent","Pass 4 DXMT TBDR & Wine FPS engine boosts",
-         "Disables artificial render-thread sleep/spin pacing in CS2, merges cross-argument-buffer render passes on Apple Silicon tile memory, removes D3D11 QueryInterface refcount churn, uses XNU mach_wait_until for Sleep(), and elevates Source 2 render threads to interactive Tier-0 QoS."),
-        ("square.and.arrow.up.fill","Share MacVolvo with friends",
-         "Adds a prominent Share button in the launcher and release notes to share the GitHub repo across X, Reddit, WhatsApp, Telegram, Discord, and macOS Share."),
-        ("checkmark.seal.fill","Includes all v1.4 unified-memory & Deadlock fixes",
-         "Retains StorageModeShared unified-memory uploads, fused single-thunk Metal pass submission, queue-level MTLResidencySet, and Deadlock CoreAudio voice chat fixes."),
+        ("paintbrush.pointed.fill","Fraunces occult-noir redesign & new app icon",
+         "Complete launcher redesign with Fraunces display typography (SIL OFL 1.1), elevated obsidian & burnished brass surfaces, a compact top utility bar, side-by-side CS2 & Deadlock hero cards with embedded display controls, and a new obsidian-and-brass MacVolvo app icon."),
+        ("externaldrive.fill.badge.checkmark","APFS purgeable free-space fix for Steam installs",
+         "Patches Wine ntdll volume size queries on macOS to report APFS important-usage available space (kCFURLVolumeAvailableCapacityForImportantUsageKey), fixing Steam showing too little free space to install CS2 or Deadlock when macOS Finder shows plenty."),
+        ("bolt.fill","Includes all v1.5 CS2 M5/16 GB, memory & FPS boosts",
+         "Retains GPU-completion waitable swapchains, 3-sweep DXMT unified-memory reclamation (ring, dynamic, staging, and map-load ResourceInitializer pools), E-core background shader compilation, zero-holdoff GCMouse input, Pass 4 TBDR pass merging, and GameMode.app."),
     ]
 }

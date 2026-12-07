@@ -850,7 +850,7 @@ int main() {
         self.assertIn("WhatsNew.announcement", links_swift)
         self.assertIn("WhatsNew.announcement", sheets_swift)
         self.assertIn("ShareMacVolvoButton", links_swift)
-        self.assertIn("ShareMacVolvoButton", setup_view_swift)
+        self.assertIn("model.sheet = .share", setup_view_swift)
         self.assertIn("ShareMacVolvoButton", sheets_swift)
 
         # 8. Sweep-2 cross-game Unified Memory optimizations (CS2 & Deadlock).

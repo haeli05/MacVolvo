@@ -1,48 +1,79 @@
+import Combine
 import SwiftUI
 import AppKit
 
 struct SetupView: View {
     @Bindable var model:AppModel
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showLaunchSplash = true
+
+    private var activeGameAccent:Color {
+        model.selectedGame == .deadlock ? LauncherStyle.deadlockAccent : LauncherStyle.cs2Accent
+    }
+
     var body:some View {
         GeometryReader { geometry in
             ScrollView {
                 VStack(spacing:0) {
-                    VStack(spacing:24) {
-                        if model.screen == .welcome {
-                            VStack(spacing:18) {
-                                Wordmark(height:84)
-                                Text(subtitle).font(LauncherStyle.font(16)).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                            }
-                        } else {
-                            VStack(spacing:6) {
-                                Wordmark(height:84,badge:model.screen == .failure ? (model.failure.code == "cancelled" ? "pause.fill" : "exclamationmark") : (model.screen == .driveMissing ? "externaldrive" : nil))
-                            }
-                            LauncherHeading(title:model.title,subtitle:subtitle)
+                    topBar
+                        .padding(.horizontal,28)
+                        .padding(.top,16)
+
+                    if model.screen == .ready || model.screen == .running {
+                        GamePicker(model:model)
+                        VStack(spacing:12) {
+                            if model.lowStorage { storageWarning }
+                            if !model.firstMatchTipDismissed { FirstMatchTip { model.firstMatchTipDismissed=true } }
+                            if !model.notice.isEmpty { LauncherNotice(text:model.notice) }
                         }
-                        details
-                        VStack(spacing:12) { actions }
-                        if !model.notice.isEmpty { LauncherNotice(text:model.notice) }
-                        // Below Cancel: collapsed to one line by default.
-                        if model.screen == .launching && model.graphics.phase != nil { GraphicsDetails(progress:model.graphics) }
-                    }.frame(maxWidth:LauncherStyle.contentWidth).padding(.top,model.screen == .welcome ? 28 : 34)
-                    Spacer(minLength:28)
-                    if model.screen != .moveApp && model.screen != .checking {
-                        ShareMacVolvoButton { model.sheet = .share }
-                            .frame(maxWidth:LauncherStyle.contentWidth).padding(.bottom,14)
+                        .padding(.horizontal,28)
+                        .padding(.top,14)
+                    } else {
+                        VStack(spacing:16) {
+                            if model.screen == .welcome {
+                                VStack(spacing:8) {
+                                    Text("Counter-Strike 2 & Deadlock on Apple Silicon")
+                                        .font(LauncherStyle.font(24,.bold))
+                                        .tracking(-0.4)
+                                        .multilineTextAlignment(.center)
+                                    Text(subtitle)
+                                        .font(LauncherStyle.font(14))
+                                        .foregroundStyle(.secondary)
+                                        .multilineTextAlignment(.center)
+                                }
+                            } else {
+                                LauncherHeading(title:model.title,subtitle:subtitle,compact:true)
+                            }
+
+                            details
+
+                            if !model.notice.isEmpty { LauncherNotice(text:model.notice) }
+                            if model.screen == .launching && model.graphics.phase != nil { GraphicsDetails(progress:model.graphics) }
+                        }
+                        .frame(maxWidth:LauncherStyle.contentWidth)
+                        .padding(.horizontal,28)
+                        .padding(.top,20)
                     }
-                    VersionStatus(model:model).padding(.bottom,12)
-                    HStack(spacing:12) {
-                        FooterTile(title:"Settings",symbol:"gearshape") { model.sheet = .settings }.disabled(model.screen == .moveApp)
-                        FooterTile(title:"Help & FAQ",symbol:"questionmark.circle") { model.makeReport();model.sheet = .help }
-                        FooterTile(title:"About",symbol:"info.circle") { model.sheet = .about }
-                    }.frame(maxWidth:LauncherStyle.contentWidth).padding(.bottom,24)
-                }.padding(.horizontal,36).frame(maxWidth:.infinity).frame(minHeight:geometry.size.height)
-            }.scrollIndicators(.hidden)
+
+                    Spacer(minLength:20)
+
+                    VStack(spacing:12) {
+                        actions
+                        if model.screen == .ready || model.screen == .running {
+                            PerformanceTip()
+                        }
+                    }
+                    .padding(.horizontal,28)
+                    .padding(.bottom,22)
+                }
+                .frame(maxWidth:.infinity)
+                .frame(minHeight:geometry.size.height)
+            }
+            .scrollIndicators(.hidden)
         }
         .background { LauncherBackground() }
-        .font(LauncherStyle.font(14)).tint(.primary)
+        .font(LauncherStyle.font(14)).tint(LauncherStyle.accent)
         .animation(reduceMotion ? nil : .easeInOut(duration:0.20),value:model.screen)
         .sheet(item:$model.sheet) { sheet in
             switch sheet {
@@ -63,6 +94,41 @@ struct SetupView: View {
             }
         }
     }
+
+    // Compact editorial header bar: Large live Fraunces MacVolvo wordmark + version pill on left, utility icon actions on right.
+    private var topBar:some View {
+        HStack(spacing:12) {
+            HStack(alignment:.firstTextBaseline,spacing:10) {
+                Text(Brand.name)
+                    .font(LauncherStyle.font(28,.bold))
+                    .tracking(-0.7)
+                    .foregroundStyle(.primary)
+                VersionStatus(model:model)
+            }
+            Spacer(minLength:8)
+            HStack(spacing:6) {
+                if model.screen != .moveApp && model.screen != .checking {
+                    TopBarIconButton(symbol:"square.and.arrow.up",help:"Share \(Brand.name) with friends",accent:true) {
+                        model.sheet = .share
+                    }
+                }
+                TopBarIconButton(symbol:"gearshape",help:"Settings") {
+                    model.sheet = .settings
+                }.disabled(model.screen == .moveApp)
+                TopBarIconButton(symbol:"questionmark.circle",help:"Help & FAQ") {
+                    model.makeReport();model.sheet = .help
+                }
+                TopBarIconButton(symbol:"info.circle",help:"About \(Brand.name)") {
+                    model.sheet = .about
+                }
+            }
+        }
+        .padding(.bottom,14)
+        .overlay(alignment:.bottom) {
+            Rectangle().fill(LauncherStyle.hairline(scheme)).frame(height:1)
+        }
+    }
+
     private var subtitle:String {
         switch model.screen {
         case .welcome: return "Set up Steam, then install Counter-Strike 2 or Deadlock."
@@ -80,6 +146,7 @@ struct SetupView: View {
         case .failure: return model.failure.message
         }
     }
+
     @ViewBuilder private var details:some View {
         switch model.screen {
         case .welcome:
@@ -93,9 +160,9 @@ struct SetupView: View {
                         requirement("Also", "Steam account, internet and Rosetta")
                     }
                     Divider()
-                    VStack(alignment:.leading,spacing:5) {
+                    VStack(alignment:.leading,spacing:4) {
                         Text("Recommended · tested setup").font(LauncherStyle.font(13,.semibold))
-                        Text("Tested on an M2 Max. Other Apple Silicon Macs may perform differently.")
+                        Text("Tested on Apple Silicon (M2 Max & M5). Other Apple Silicon Macs may perform differently.")
                             .font(LauncherStyle.font(13)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                     }
                 }
@@ -122,7 +189,7 @@ struct SetupView: View {
         case .launching:
             TimelineView(.periodic(from:model.launchStarted,by:1)) { context in
                 let seconds=max(0,Int(context.date.timeIntervalSince(model.launchStarted)))
-                VStack(spacing:20) {
+                VStack(spacing:16) {
                     HStack(spacing:12) {
                         ProgressView().controlSize(.small).accessibilityLabel("Opening Steam")
                         Text("\(seconds / 60):\(String(format:"%02d",seconds % 60)) elapsed")
@@ -137,32 +204,28 @@ struct SetupView: View {
                 }
             }
         case .readyToInstall:
-            VStack(spacing:16) {
+            VStack(spacing:14) {
                 if model.canChangeLocation { locationPanel }
                 if model.lowStorage { storageWarning }
                 else if !model.gameInstalled && !model.canChangeLocation { Text("A new installation needs about 70 GB of free space per game.").foregroundStyle(.secondary).font(LauncherStyle.font(13)) }
                 if model.lowMemory && !model.gameInstalled { memoryWarning }
             }
         case .installer:
-            // Steam opened outside this app lacks its renderer settings, so its
-            // window can load blank until reopened here.
             LauncherNotice(text:"If a Steam window opened during setup, close it. Then choose Continue here. This app reopens Steam with the right display settings, and you can sign in there.")
         case .failure:
             if model.failure.code == "rosetta_required" {
                 Text("macOS will guide you through Apple’s installation.").font(LauncherStyle.font(13)).foregroundStyle(.secondary)
             }
         case .ready, .running:
-            VStack(spacing:16) {
+            VStack(spacing:14) {
                 GamePicker(model:model)
                 if model.lowStorage { storageWarning }
-                PerformanceTip()
                 if !model.firstMatchTipDismissed { FirstMatchTip { model.firstMatchTipDismissed=true } }
             }
         case .driveMissing: EmptyView()
         }
     }
-    // Already filled in with the internal default: an optional change, not a
-    // required decision. "Choose Another Location…" opens a folder picker.
+
     private enum LocationChoice: Hashable { case standard, current, other }
     private var locationPanel:some View {
         let choice=Binding<LocationChoice>(
@@ -194,61 +257,74 @@ struct SetupView: View {
             }
         }
     }
+
     private var storageWarning:some View {
         let free=ByteCountFormatter.string(fromByteCount:Int64(model.freeBytes),countStyle:.file)
         let drive=InstallLocation.isStandard(model.root) ? "Your Mac has" : "“\(model.driveName)” has"
         let fix=InstallLocation.isInternal(model.root) ? "Free up space in System Settings › General › Storage" : "Free up space on the drive"
         return LauncherNotice(text:"\(drive) \(free) free. We recommend about 70 GB for each game and their updates. You can continue, but the download may stop if storage runs out. \(fix)\(model.canChangeLocation ? ", or choose another install location." : ".")",symbol:"exclamationmark.triangle")
     }
+
     private var memoryWarning:some View {
         LauncherNotice(text:"Your Mac has \(model.memoryBytes>>30) GB of memory. We recommend 16 GB. You can continue, but games may load slowly or stutter. Quitting other apps before you play helps.",symbol:"exclamationmark.triangle")
     }
+
     private func requirement(_ title:String,_ value:String)->some View {
         HStack(alignment:.top,spacing:12) {
-            Text(title).foregroundStyle(.secondary).frame(width:60,alignment:.leading)
+            Text(title).foregroundStyle(.secondary).frame(width:64,alignment:.leading)
             Text(value).frame(maxWidth:.infinity,alignment:.leading)
         }.font(LauncherStyle.font(13)).fixedSize(horizontal:false,vertical:true)
     }
+
     @ViewBuilder private var actions:some View {
         switch model.screen {
         case .welcome:
-            LauncherPrimaryAction(title:"Get Started",action:model.check).keyboardShortcut(.defaultAction).disabled(model.busy)
+            LauncherPrimaryAction(title:"Get Started",fullWidth:true,action:model.check).keyboardShortcut(.defaultAction).disabled(model.busy)
         case .moveApp:
-            if model.installedCopy != nil {
-                LauncherPrimaryAction(title:"Open \(Brand.name)",action:model.openInstalledCopy).keyboardShortcut(.defaultAction).disabled(model.busy)
-            } else {
-                LauncherPrimaryAction(title:"Move to Applications",action:model.moveToApplications).keyboardShortcut(.defaultAction).disabled(model.busy)
+            HStack(spacing:12) {
+                if model.installedCopy != nil {
+                    LauncherPrimaryAction(title:"Open \(Brand.name)",fullWidth:true,action:model.openInstalledCopy).keyboardShortcut(.defaultAction).disabled(model.busy)
+                } else {
+                    LauncherPrimaryAction(title:"Move to Applications",fullWidth:true,action:model.moveToApplications).keyboardShortcut(.defaultAction).disabled(model.busy)
+                }
+                Button("Quit") { model.quit() }.buttonStyle(.borderless).padding(.horizontal,10).disabled(model.busy)
             }
-            Button("Quit") { model.quit() }.buttonStyle(.borderless).disabled(model.busy)
         case .readyToInstall:
-            LauncherPrimaryAction(title:model.clientInstalled ? "Finish Setup" : "Install Steam",action:model.setup).keyboardShortcut(.defaultAction).disabled(model.busy)
+            LauncherPrimaryAction(title:model.clientInstalled ? "Finish Setup" : "Install Steam",fullWidth:true,action:model.setup).keyboardShortcut(.defaultAction).disabled(model.busy)
         case .checking: EmptyView()
         case .preparing:
-            if model.canCancel { Button("Pause Setup",action:model.cancel).buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large).keyboardShortcut(.cancelAction) }
+            if model.canCancel { Button("Pause Setup",action:model.cancel).buttonStyle(.bordered).buttonBorderShape(.roundedRectangle(radius:LauncherStyle.controlRadius)).controlSize(.large).keyboardShortcut(.cancelAction) }
         case .launching:
             LauncherCancelAction(title:"Cancel",action:model.cancelLaunch).keyboardShortcut(.cancelAction).disabled(!model.canCancel)
         case .installer:
-            LauncherPrimaryAction(title:"Continue",action:model.finishInstaller).keyboardShortcut(.defaultAction).disabled(model.busy)
+            LauncherPrimaryAction(title:"Continue",fullWidth:true,action:model.finishInstaller).keyboardShortcut(.defaultAction).disabled(model.busy)
         case .ready, .running:
             if model.installedGames.contains(model.selectedGame) {
-                LauncherPrimaryAction(title:"Play \(model.selectedGame.title)",action:model.play).keyboardShortcut(.defaultAction).disabled(model.busy)
-                // Steam on its own: the store, library, friends, settings.
-                ClientAction(title:"Open Steam",secondary:true,action:model.launch).disabled(model.busy)
+                HStack(spacing:12) {
+                    LauncherPrimaryAction(title:"Play \(model.selectedGame.title)",fill:activeGameAccent,fullWidth:true,action:model.play)
+                        .keyboardShortcut(.defaultAction).disabled(model.busy)
+                    ClientAction(title:"Open Steam",secondary:true,action:model.launch).disabled(model.busy)
+                }
             } else {
-                ClientAction(title:"Open Steam",action:model.launch).keyboardShortcut(.defaultAction).disabled(model.busy)
+                ClientAction(title:"Open Steam",fullWidth:true,action:model.launch).keyboardShortcut(.defaultAction).disabled(model.busy)
             }
         case .driveMissing:
-            LauncherPrimaryAction(title:"Try Again",action:model.recheck).keyboardShortcut(.defaultAction).disabled(model.busy)
-            Button("Set Up on This Mac Instead",action:model.useThisMac).buttonStyle(.borderless).disabled(model.busy)
+            VStack(spacing:10) {
+                LauncherPrimaryAction(title:"Try Again",fullWidth:true,action:model.recheck).keyboardShortcut(.defaultAction).disabled(model.busy)
+                Button("Set Up on This Mac Instead",action:model.useThisMac).buttonStyle(.borderless).disabled(model.busy)
+            }
         case .failure:
             if model.failure.code == "rosetta_required" {
-                LauncherPrimaryAction(title:"Install Rosetta",action:model.installRosetta).keyboardShortcut(.defaultAction).disabled(model.busy)
-                Button("Check Again",action:retry).buttonStyle(.borderless).disabled(model.busy)
+                VStack(spacing:10) {
+                    LauncherPrimaryAction(title:"Install Rosetta",fullWidth:true,action:model.installRosetta).keyboardShortcut(.defaultAction).disabled(model.busy)
+                    Button("Check Again",action:retry).buttonStyle(.borderless).disabled(model.busy)
+                }
             } else {
-                LauncherPrimaryAction(title:model.failure.code == "cancelled" ? "Resume Setup" : "Try Again",action:retry).keyboardShortcut(.defaultAction).disabled(model.busy)
+                LauncherPrimaryAction(title:model.failure.code == "cancelled" ? "Resume Setup" : "Try Again",fullWidth:true,action:retry).keyboardShortcut(.defaultAction).disabled(model.busy)
             }
         }
     }
+
     private func retry() {
         if model.failure.code == "close_installer_client" { model.finishInstaller() }
         else if ["run_from_installed_app","app_move_failed","app_name_taken"].contains(model.failure.code) { model.moveToApplications() }
@@ -260,137 +336,222 @@ struct SetupView: View {
     }
 }
 
-// The installed version and update status, above the footer. Quiet when up to
-// date; an available update is one click away.
-struct VersionStatus: View {
-    @Bindable var model:AppModel
+private struct TopBarIconButton: View {
+    let symbol:String
+    let help:String
+    var accent=false
+    let action:()->Void
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovering=false
     var body:some View {
-        HStack(spacing:6) {
-            Text("Version \(UpdateCheck.installed)")
-            if !Brand.allowsUpdates { Text("·");Text("GPTK4 evaluation") }
-            switch model.update {
-            case .available(let item):
-                Text("·")
-                Button { model.sheet = .update } label: {
-                    Label { Text("Update to \(item.version)").fontWeight(.semibold) } icon: { Image(systemName:"arrow.down.circle.fill").foregroundStyle(LauncherStyle.accent) }
-                }.buttonStyle(.borderless).foregroundStyle(.primary).help("See what’s new and install the update")
-            case .downloading, .installing:
-                Text("·")
-                Button("Updating…") { model.sheet = .update }.buttonStyle(.borderless)
-            case .upToDate:
-                Text("·");Text("Up to date")
-            default: EmptyView()
-            }
-            if Brand.allowsUpdates {
-                Text("·")
-                Button("What’s New") { model.sheet = .whatsNew }.buttonStyle(.borderless)
-            }
-        }.font(LauncherStyle.font(12)).foregroundStyle(.secondary)
+        Button(action:action) {
+            Image(systemName:symbol)
+                .font(.system(size:14,weight:.medium))
+                .foregroundStyle(accent ? LauncherStyle.accent : (enabled ? Color.primary : Color.secondary))
+                .frame(width:32,height:32)
+                .background(
+                    (accent ? LauncherStyle.accent.opacity(hovering ? 0.18 : 0.10) : LauncherStyle.surface(scheme).opacity(hovering ? 1 : 0.7)),
+                    in:RoundedRectangle(cornerRadius:8,style:.continuous)
+                )
+                .overlay {
+                    RoundedRectangle(cornerRadius:8,style:.continuous)
+                        .strokeBorder(accent ? LauncherStyle.accent.opacity(hovering ? 0.45 : 0.25) : LauncherStyle.hairline(scheme),lineWidth:1)
+                }
+                .contentShape(RoundedRectangle(cornerRadius:8,style:.continuous))
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(help)
+        .onHover { hovering=$0 }
     }
 }
-// Every launch: other apps compete with the game for the GPU, CPU and memory; players
-// who kept theirs open reported stutters.
+
+// Compact version pill beside the top-bar wordmark.
+struct VersionStatus: View {
+    @Bindable var model:AppModel
+    @Environment(\.colorScheme) private var scheme
+    var body:some View {
+        HStack(spacing:6) {
+            Button { model.sheet = .whatsNew } label: {
+                Text("v\(UpdateCheck.installed)")
+                    .font(.system(size:11,weight:.semibold,design:.monospaced))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal,7).padding(.vertical,3)
+                    .background(LauncherStyle.surface(scheme),in:RoundedRectangle(cornerRadius:6,style:.continuous))
+                    .overlay { RoundedRectangle(cornerRadius:6,style:.continuous).strokeBorder(LauncherStyle.hairline(scheme),lineWidth:1) }
+            }
+            .buttonStyle(.plain)
+            .help("See what’s new in \(Brand.name) \(UpdateCheck.installed)")
+
+            switch model.update {
+            case .available(let item):
+                Button { model.sheet = .update } label: {
+                    HStack(spacing:4) {
+                        Image(systemName:"arrow.down.circle.fill").font(.system(size:11))
+                        Text("Update \(item.version)").font(.system(size:11,weight:.semibold))
+                    }
+                    .foregroundStyle(LauncherStyle.ink)
+                    .padding(.horizontal,8).padding(.vertical,3)
+                    .background(LauncherStyle.accent,in:RoundedRectangle(cornerRadius:6,style:.continuous))
+                }
+                .buttonStyle(.plain)
+                .help("See what’s new and install the update")
+            case .downloading, .installing:
+                Button("Updating…") { model.sheet = .update }
+                    .font(.system(size:11,weight:.medium))
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(LauncherStyle.accent)
+            default: EmptyView()
+            }
+        }
+    }
+}
+
 struct PerformanceTip: View {
     var body:some View {
-        Label("For the best performance, close other apps while you play.",systemImage:"bolt")
-            .font(LauncherStyle.font(13)).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        Label("Close background apps while playing for the smoothest frame pacing.",systemImage:"bolt.fill")
+            .font(LauncherStyle.font(12)).foregroundStyle(.secondary).multilineTextAlignment(.center)
             .fixedSize(horizontal:false,vertical:true)
     }
 }
-// Shown until dismissed on the Play, opening and running screens: first matches
-// compile the game's shaders on this Mac.
+
 struct FirstMatchTip: View {
     let dismiss:()->Void
     var body:some View {
         HStack(alignment:.top,spacing:10) {
             Label {
-                Text("Your first matches can stutter briefly while your Mac prepares the game’s graphics. It smooths out as you play, and the prepared graphics are kept for next time.")
-                    .lineSpacing(3).fixedSize(horizontal:false,vertical:true)
-            } icon: { Image(systemName:"sparkles") }
+                Text("Your first matches can stutter briefly while your Mac compiles the game’s Metal shaders. Prepared shaders are cached for future sessions.")
+                    .lineSpacing(2).fixedSize(horizontal:false,vertical:true)
+            } icon: { Image(systemName:"sparkles").foregroundStyle(LauncherStyle.accent) }
             Spacer(minLength:0)
-            Button(action:dismiss) { Image(systemName:"xmark").font(.system(size:11,weight:.bold)).frame(width:22,height:22).contentShape(Rectangle()) }
+            Button(action:dismiss) { Image(systemName:"xmark").font(.system(size:10,weight:.bold)).frame(width:20,height:20).contentShape(Rectangle()) }
                 .buttonStyle(.borderless).foregroundStyle(.secondary).help("Dismiss this tip").accessibilityLabel("Dismiss tip")
-        }.font(LauncherStyle.font(13)).foregroundStyle(.secondary)
-            .padding(16).frame(maxWidth:.infinity,alignment:.leading)
-            .background(LauncherStyle.accent.opacity(0.09),in:RoundedRectangle(cornerRadius:10,style:.continuous))
+        }.font(LauncherStyle.font(12)).foregroundStyle(.secondary)
+            .padding(12).frame(maxWidth:.infinity,alignment:.leading)
+            .background(LauncherStyle.accent.opacity(0.08),in:RoundedRectangle(cornerRadius:LauncherStyle.radius,style:.continuous))
+            .overlay { RoundedRectangle(cornerRadius:LauncherStyle.radius,style:.continuous).strokeBorder(LauncherStyle.accent.opacity(0.18),lineWidth:1) }
     }
 }
-// The Play screen's choice of game, remembered (AppModel.selectedGame). Each tile says
-// whether Steam has installed it; one that isn't says how to get it.
+
+// True edge-to-edge full-width horizontal game bands with zero margin/borders and smooth hover color floods.
 struct GamePicker: View {
     @Bindable var model:AppModel
-    @Environment(\.colorScheme) private var scheme
     @State private var main=MainDisplay.current
     private let tick=Timer.publish(every:15,on:.main,in:.common).autoconnect()
+
     var body:some View {
-        VStack(spacing:12) {
-            HStack(spacing:10) {
-                ForEach(AppModel.Game.allCases) { game in
-                    VStack(alignment:.leading,spacing:8) {
-                        tile(game)
-                        LaunchResolutionPicker(gameName:game.title,resolution:model.resolution(for:game),main:main,
-                                               disabled:model.busy || model.running == .game) { model.chooseResolution($0,for:game) }
-                            .font(LauncherStyle.font(12)).padding(.leading,4)
-                        Toggle("Fullscreen",isOn:Binding(get:{ model.fullscreen(game) },set:{ model.setFullscreen(game,$0) }))
-                            .toggleStyle(.switch).controlSize(.small).font(LauncherStyle.font(12)).padding(.leading,4)
-                            .disabled(model.busy || model.running == .game).accessibilityLabel("\(game.title) fullscreen")
-                    }
-                }
+        VStack(spacing:0) {
+            ForEach(AppModel.Game.allCases) { game in
+                GameRowBar(model:model,game:game,main:main)
             }
-            Text("Launch options also apply when you press Play in Steam.")
-                .font(LauncherStyle.font(12)).foregroundStyle(.secondary)
             if !model.installedGames.contains(model.selectedGame) {
-                LauncherNotice(text:"\(model.selectedGame.title) isn’t installed yet. Open Steam, find it in your Library (or the Store) and click Install. It appears here once it’s installed.",symbol:"arrow.down.circle")
+                LauncherNotice(text:"\(model.selectedGame.title) isn’t installed yet. Open Steam, find it in your Library (or Store) and click Install. It appears here automatically once installed.",symbol:"arrow.down.circle")
+                    .padding(.horizontal,28)
+                    .padding(.top,14)
             }
         }
+        .frame(maxWidth:.infinity)
         .onReceive(tick) { _ in model.refreshGames() }
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.didChangeScreenParametersNotification)) { _ in main=MainDisplay.current }
     }
-    private func tile(_ game:AppModel.Game) -> some View {
-        let selected=model.selectedGame == game, installed=model.installedGames.contains(game)
-        let shape=RoundedRectangle(cornerRadius:10,style:.continuous)
-        return Button { model.selectedGame=game } label: {
-            VStack(alignment:.leading,spacing:4) {
-                Text(game.title).font(LauncherStyle.font(14,.semibold)).foregroundStyle(.primary).lineLimit(1)
-                Label(installed ? "Installed" : "Not installed",systemImage:installed ? "checkmark.circle.fill" : "circle.dashed")
-                    .font(LauncherStyle.font(12)).foregroundStyle(.secondary)
-            }.padding(14).frame(maxWidth:.infinity,alignment:.leading)
-                .background(LauncherStyle.surface(scheme),in:shape)
-                .overlay { shape.strokeBorder(selected ? AnyShapeStyle(LauncherStyle.accent) : AnyShapeStyle(.primary.opacity(0.08)),lineWidth:selected ? 2 : 1) }
-                .contentShape(shape)
-        }.buttonStyle(.plain).disabled(model.busy)
-            .accessibilityLabel("\(game.title), \(installed ? "installed" : "not installed")").accessibilityAddTraits(selected ? .isSelected : [])
-    }
 }
-// The footer's three destinations, sized as buttons.
-struct FooterTile: View {
-    let title:String
-    let symbol:String
-    let action:()->Void
-    var body:some View {
-        Button(action:action) {
-            VStack(spacing:6) {
-                Image(systemName:symbol).font(.system(size:18,weight:.medium)).accessibilityHidden(true)
-                Text(title).font(LauncherStyle.font(12,.semibold))
-            }.frame(maxWidth:.infinity,minHeight:58)
-        }.buttonStyle(FooterTileStyle())
-    }
-}
-private struct FooterTileStyle: ButtonStyle {
-    func makeBody(configuration:Configuration)->some View { FooterTileBody(configuration:configuration) }
-}
-private struct FooterTileBody: View {
-    let configuration:ButtonStyleConfiguration
+
+private struct GameRowBar: View {
+    @Bindable var model:AppModel
+    let game:AppModel.Game
+    let main:MainDisplay?
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.isEnabled) private var enabled
-    @Environment(\.isFocused) private var focused
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering=false
+
+    private var tint:Color {
+        game == .deadlock ? LauncherStyle.deadlockAccent : LauncherStyle.cs2Accent
+    }
+    private var selected:Bool { model.selectedGame == game }
+    private var installed:Bool { model.installedGames.contains(game) }
+
     var body:some View {
-        configuration.label.foregroundStyle(enabled ? Color.primary : Color.secondary)
-            .background(LauncherStyle.surface(scheme).opacity(hovering ? 1 : 0.72),in:RoundedRectangle(cornerRadius:10,style:.continuous))
-            .overlay { RoundedRectangle(cornerRadius:10,style:.continuous).strokeBorder(focused ? Color.primary.opacity(0.8) : Color.primary.opacity(hovering ? 0.16 : 0.08),lineWidth:focused ? 2 : 1) }
-            .contentShape(RoundedRectangle(cornerRadius:10,style:.continuous))
-            .opacity(configuration.isPressed ? 0.7 : 1)
-            .onHover { hovering=$0 }
+        let activeTint=hovering || selected
+        let fillOpacity:Double = hovering ? (scheme == .dark ? 0.30 : 0.18) : (selected ? (scheme == .dark ? 0.14 : 0.08) : 0)
+
+        HStack(spacing:16) {
+            Button { model.selectedGame=game } label: {
+                HStack(spacing:14) {
+                    Rectangle()
+                        .fill(activeTint ? tint : Color.clear)
+                        .frame(width:4,height:44)
+
+                    VStack(alignment:.leading,spacing:5) {
+                        HStack(spacing:8) {
+                            Text(game.title)
+                                .font(LauncherStyle.font(22,.bold))
+                                .tracking(-0.3)
+                                .foregroundStyle(hovering ? tint : .primary)
+                                .lineLimit(1)
+                            if selected {
+                                Image(systemName:"checkmark.circle.fill")
+                                    .font(.system(size:14,weight:.semibold))
+                                    .foregroundStyle(tint)
+                            }
+                        }
+
+                        HStack(spacing:8) {
+                            HStack(spacing:5) {
+                                Circle()
+                                    .fill(installed ? tint : Color.secondary.opacity(0.45))
+                                    .frame(width:6,height:6)
+                                Text(installed ? "Installed" : "Not installed")
+                                    .font(.system(size:11,weight:.semibold))
+                                    .foregroundStyle(installed ? tint : .secondary)
+                            }
+                            Text("· Source 2 · DX11/Metal")
+                                .font(.system(size:11,weight:.medium,design:.monospaced))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer(minLength:8)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(model.busy)
+            .accessibilityLabel("\(game.title), \(installed ? "installed" : "not installed")")
+            .accessibilityAddTraits(selected ? .isSelected : [])
+
+            VStack(alignment:.trailing,spacing:6) {
+                LaunchResolutionPicker(
+                    gameName:game.title,
+                    resolution:model.resolution(for:game),
+                    main:main,
+                    disabled:model.busy || model.running == .game
+                ) { model.chooseResolution($0,for:game) }
+                    .font(LauncherStyle.font(12))
+
+                Toggle("Fullscreen",isOn:Binding(get:{ model.fullscreen(game) },set:{ model.setFullscreen(game,$0) }))
+                    .toggleStyle(.switch).controlSize(.small).font(LauncherStyle.font(12))
+                    .disabled(model.busy || model.running == .game)
+                    .accessibilityLabel("\(game.title) fullscreen")
+            }
+            .fixedSize()
+        }
+        .padding(.horizontal,28)
+        .padding(.vertical,18)
+        .frame(maxWidth:.infinity)
+        .background {
+            ZStack {
+                LauncherStyle.surface(scheme).opacity(selected || hovering ? 0.95 : 0.45)
+                if fillOpacity > 0 {
+                    LinearGradient(
+                        colors:[tint.opacity(fillOpacity),tint.opacity(fillOpacity * 0.25)],
+                        startPoint:.leading,endPoint:.trailing
+                    )
+                }
+            }
+        }
+        .contentShape(Rectangle())
+        .animation(reduceMotion ? nil : .easeOut(duration:0.15),value:hovering)
+        .animation(reduceMotion ? nil : .easeOut(duration:0.15),value:selected)
+        .onHover { hovering=$0 }
     }
 }

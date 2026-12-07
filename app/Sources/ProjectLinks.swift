@@ -179,11 +179,11 @@ struct ShareMacVolvoButton:View {
                 Text(compact ? "Share" : "Share MacVolvo with Friends")
                     .font(LauncherStyle.font(compact ? 13 : 15,.semibold))
             }.foregroundStyle(LauncherStyle.ink)
-                .padding(.horizontal,compact ? 16 : 20)
-                .frame(maxWidth:compact ? nil : .infinity,minHeight:compact ? 38 : 46)
-                .background(LauncherStyle.accent.opacity(hovering ? 0.9 : 1),in:Capsule())
-                .overlay { Capsule().strokeBorder(.primary.opacity(0.18),lineWidth:1) }
-                .contentShape(Capsule())
+                .padding(.horizontal,compact ? 14 : 18)
+                .frame(maxWidth:compact ? nil : .infinity,minHeight:compact ? 36 : 44)
+                .background(LauncherStyle.accent.opacity(hovering ? 0.9 : 1),in:RoundedRectangle(cornerRadius:10,style:.continuous))
+                .overlay { RoundedRectangle(cornerRadius:10,style:.continuous).strokeBorder(.primary.opacity(0.16),lineWidth:1) }
+                .contentShape(RoundedRectangle(cornerRadius:10,style:.continuous))
         }.buttonStyle(.plain)
             .onHover { hovering=$0 }
             .accessibilityLabel("Share \(Brand.name) with friends")

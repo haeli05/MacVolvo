@@ -20,9 +20,9 @@ import Darwin
         // after a privacy change) arrive as this event. AppKit drops it while a sheet is open,
         // so AppModel.quit handles it: it closes the sheet first.
         NSAppleEventManager.shared().setEventHandler(self,andSelector:#selector(quitEvent(_:withReplyEvent:)),forEventClass:AEEventClass(kCoreEventClass),andEventID:AEEventID(kAEQuitApplication))
-        window=NSWindow(contentRect:NSRect(x:0,y:0,width:600,height:800),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
+        window=NSWindow(contentRect:NSRect(x:0,y:0,width:660,height:560),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
         window.title=Brand.name;window.isReleasedWhenClosed=false
-        window.titlebarAppearsTransparent=true;window.minSize=NSSize(width:540,height:620)
+        window.titlebarAppearsTransparent=true;window.minSize=NSSize(width:580,height:500)
         window.contentView=NSHostingView(rootView:SetupView(model:model));window.center();window.makeKeyAndOrderFront(nil)
         NSApp.mainMenu=menu();NSApp.activate(ignoringOtherApps:true)
     }

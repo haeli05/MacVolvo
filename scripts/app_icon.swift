@@ -35,7 +35,7 @@ for size in [16,32,128,256,512] {
         let body=CGRect(x:(canvas-bodySide)/2,y:(canvas-bodySide)/2,width:bodySide,height:bodySide)
         context.cgContext.addPath(RoundedRectangle(cornerRadius:bodySide*185.4/824,style:.continuous).path(in:body).cgPath)
         context.cgContext.clip()
-        NSColor.white.setFill();body.fill()
+        NSColor(calibratedRed:0.04,green:0.042,blue:0.055,alpha:1).setFill();body.fill()
         artwork.draw(in:body,from:square,operation:.sourceOver,fraction:1)
         context.flushGraphics();NSGraphicsContext.restoreGraphicsState()
         try output.representation(using:.png,properties:[:])!.write(to:directory.appendingPathComponent("icon_\(size)x\(size)\(scale == 2 ? "@2x":"").png"))
