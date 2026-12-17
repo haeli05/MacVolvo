@@ -442,11 +442,15 @@ static NSString *gamesProfile(NSString *profile, NSDictionary *gameOptions) {
     NSRange next=[body rangeOfString:@"\n["];
     if(next.location!=NSNotFound)body=[body substringToIndex:next.location+1];
     unsigned long long ram=mvPhysicalMemoryBytes();
+    BOOL mem8GB=(ram>0 && ram<=(9ULL<<30));
+    BOOL mem12GB=(ram>(9ULL<<30) && ram<=(13ULL<<30));
     BOOL mem16GB=(ram>0 && ram<=(17ULL<<30));
     NSString *customVRAMLine=nil;
-    if(ram>0 && ram<=(17ULL<<30))customVRAMLine=@"dxgi.customVideoMemory = 6144";
-    else if(ram>0 && ram<=(20ULL<<30))customVRAMLine=@"dxgi.customVideoMemory = 8192";
-    else if(ram>0 && ram<=(26ULL<<30))customVRAMLine=@"dxgi.customVideoMemory = 11264";
+    if(mem8GB)customVRAMLine=@"dxgi.customVideoMemory = 2560";
+    else if(mem12GB)customVRAMLine=@"dxgi.customVideoMemory = 4096";
+    else if(ram>0 && ram<=(17ULL<<30))customVRAMLine=@"dxgi.customVideoMemory = 5120";
+    else if(ram>0 && ram<=(20ULL<<30))customVRAMLine=@"dxgi.customVideoMemory = 7168";
+    else if(ram>0 && ram<=(26ULL<<30))customVRAMLine=@"dxgi.customVideoMemory = 10240";
     NSMutableString *out=[[profile substringToIndex:start.location] mutableCopy];
     for(NSUInteger i=0;i<mvGameCount;i++) {
         const MVGame *game=&mvGames[i];NSDictionary *options=gameOptions[game->key];
@@ -462,12 +466,13 @@ static NSString *gamesProfile(NSString *profile, NSDictionary *gameOptions) {
                 NSUInteger cores=NSProcessInfo.processInfo.activeProcessorCount,workers=8;
                 if([game->key isEqual:@"cs2"]) {
                     workers=cores/2<4 ? 4 : (cores/2>8 ? 8 : cores/2);
-                    if(mem16GB && workers>4)workers=4;
                 } else if([game->key isEqual:@"deadlock"]) {
-                    NSUInteger scaled=(cores*2)/3;
-                    workers=scaled<4 ? 4 : (scaled>10 ? 10 : scaled);
-                    if(mem16GB && workers>6)workers=6;
+                    NSUInteger scaled=cores/2;
+                    workers=scaled<4 ? 4 : (scaled>6 ? 6 : scaled);
                 }
+                if(mem8GB && workers>2)workers=2;
+                else if(mem12GB && workers>3)workers=3;
+                else if(mem16GB && workers>4)workers=4;
                 lines[j]=[NSString stringWithFormat:@"d3d11.shaderCompilerThreads = %lu",(unsigned long)workers];
             }
         }

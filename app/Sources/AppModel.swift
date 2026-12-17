@@ -575,6 +575,11 @@ final class AppModel {
             self.notice="The game and Steam were closed."
         }
     }
+    /// Cleanly shuts down Steam, any running game, and wineserver when quitting MacVolvo.
+    func stopSessionForQuit() async {
+        guard !isPreview, clientInstalled else { return }
+        _ = try? await service.run("stop")
+    }
     /// Reinstalls the game components from this app and refreshes the Windows
     /// environment. The games, their settings and the Steam sign-in are kept.
     func repair() {

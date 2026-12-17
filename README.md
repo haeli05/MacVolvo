@@ -5,7 +5,7 @@
 A Mac launcher built on [Recall](https://github.com/AsherJN/recall).
 Install Steam, choose your game, and play through Wine and DXMT.
 
-## [⬇ MacVolvo v1.5 · DXMT](https://github.com/haeli05/MacVolvo/releases/download/v1.5/MacVolvo-1.5.dmg)
+## [⬇ MacVolvo v1.7 · DXMT](https://github.com/haeli05/MacVolvo/releases/download/v1.7/MacVolvo-1.7.dmg)
 
 Developer ID signed, Apple notarized and stapled.
 
@@ -14,14 +14,15 @@ Developer ID signed, Apple notarized and stapled.
 [Report a bug](https://github.com/haeli05/MacVolvo/issues) ·
 [Sponsor on GitHub](https://github.com/sponsors/haeli05)
 
-> **v1.5.** CS2 M5 & 16 GB lag, memory, and input-latency overhaul: GPU-completion
-> waitable-swapchain signaling with strict 1-frame latency clamping, MRU staging block
-> reclamation in DXMT (`RingBumpState`), 16 GB unified-memory VRAM budget caps
-> (`2/3` default working set + `6144 MB` on 16 GB Macs), E-core background shader
-> compilation (`d3d11.shaderCompilerBackgroundPriority`), zero-holdoff `winemac.so`
-> raw mouse delivery (`raw_interval = 0`), Pass 4 DXMT TBDR & Wine FPS engine boosts,
-> Steam CEF renderer caps, and an in-app social Share button.
-> Read the [release notes](docs/releases/v1.5.md) before downloading.
+> **v1.7.** 8 GB & 16 GB unified-memory overhaul, Deadlock 6v6 teamfight audio fix, and
+> clean Quit shutdown: cuts DXMT multi-frame buffer & upload-pool overhead by **63%**, adds
+> dedicated `2.5 GB` / `4 GB` / `5 GB` VRAM & PSO tiers for 8 GB, 12 GB, and 16 GB Macs
+> (fixing post-v1.3 `11+ GB` CS2 RAM usage), aligns CoreAudio/WASAPI with `SDL3.dll`'s
+> `1024`-frame buffer plus Mach real-time `avrt.dll` `"Pro Audio"` scheduling and lock-free
+> `128`-frame crossfades, stops Wine/Steam cleanly on `Cmd+Q`, and includes `v1.6`'s
+> Fraunces UI redesign, full-width hover game bands, flat geometric icon, and APFS
+> purgeable free-space fix for Steam installs.
+> Read the [release notes](docs/releases/v1.7.md) before downloading.
 >
 > **Support MacVolvo:** [GitHub Sponsors](https://github.com/sponsors/haeli05) · ETH / EVM tokens: `0xF9E02474ae3A1615Aa64B4Ce6B1e9fdA0196358e`
 
@@ -35,15 +36,20 @@ MacVolvo builds on [Recall](https://github.com/AsherJN/recall), Joshua Asher Nel
 work on running Overwatch on the Mac. Its performance results are not CS2 or
 Deadlock benchmarks.
 
-- **Wine**, built from CodeWeavers' CrossOver 26.3 sources, runs Steam and the games.
+- **Wine**, built from CodeWeavers' CrossOver 26.3 sources, runs Steam and the games, with
+  macOS APFS important-usage free-space reporting, `WINEMSYNC` 3-state futexes, and real
+  MMCSS / CoreAudio Mach real-time audio scheduling.
 - **Rosetta** translates the games' Intel code to Apple Silicon.
-- **DXMT** translates the games' Direct3D 11 graphics to Metal, with Recall's faster waits,
-  frame pacing, third frame buffer and image compression kept on.
-- **Raw mouse input** reads the mouse directly, up to 2,000 times a second, instead of
-  waiting on macOS's pointer.
-- **Game Mode**: each game starts as a Mac game, so macOS gives it priority.
+- **DXMT** translates the games' Direct3D 11 graphics to Metal, tuned for Apple Silicon
+  unified memory (`MTLStorageModeShared` direct uploads, RAM-tiered `16–64 KB` rename slabs,
+  lossless texture compression, single-thunk pass encoding, `MTLResidencySet`, and GPU-completion
+  waitable swapchains).
+- **Raw mouse input** reads the mouse directly via `GCMouse`, up to 2,000 times a second
+  with zero timer holdoff, instead of waiting on macOS's pointer.
+- **Game Mode**: each game launches through its own `GameMode.app` bundle so macOS grants
+  full Game Mode CPU/GPU/Bluetooth priority.
 
-See [how Recall runs faster](docs/HOW-IT-WORKS.md) for the engine details.
+See [how Recall runs faster](docs/HOW-IT-WORKS.md) for the base engine details.
 
 ## Get started
 
@@ -57,7 +63,7 @@ See [how Recall runs faster](docs/HOW-IT-WORKS.md) for the engine details.
 |---|---|
 | Mac | Apple Silicon (M1 or newer). Intel Macs aren't supported. |
 | macOS | macOS Tahoe 26.5 or later |
-| Memory | 16 GB recommended |
+| Memory | 16 GB recommended (8 GB supported via v1.7 low-memory VRAM/PSO tier) |
 | Storage | About 70 GB free per game |
 | Also | A Steam account, an internet connection, and Rosetta (MacVolvo checks for it) |
 
@@ -73,27 +79,26 @@ an account you're prepared to take that risk with.
 - **Black screen with sound on launch:** quit the game completely and restart it.
   This can happen from either MacVolvo or Steam. A captured fullscreen deadlock is
   fixed, but the intermittent symptom is not considered fully resolved.
-- **Audio static or crackling:** open **Audio MIDI Setup → Window → Show Audio Devices**,
-  select your output device, and set **Format to 96,000 Hz (96 kHz)** if supported.
-  Quit and restart the game afterward. This workaround helped on the tested M2 Max;
-  MacVolvo does not change your system audio format.
-- **CS2 combat lag spikes / severe FPS drops:** still under investigation.
-  Shader compilation can cause initial stutters, but it does not explain every report.
+- **Audio static or crackling on external DACs:** v1.7 fixes the WASAPI/SDL3 `480`-vs-`512`
+  frame clamp and enables Mach real-time `"Pro Audio"` scheduling at standard `48 kHz`. If an
+  external USB/Bluetooth device still crackles, open **Audio MIDI Setup → Window → Show Audio Devices**,
+  select your output device, and try **48,000 Hz** or **96,000 Hz**, then restart the game.
+- **CS2 combat lag spikes / first-match shader compilation:** background shader compilation
+  can cause brief stutters on unvisited maps before the local Metal pipeline archive warms up.
 - **Deadlock camera stops responding after a match:** clicks may still work.
   Quit and restart the game. Post-match recovery has not been fully verified.
-- **Deadlock UI or click positions shift after changing video settings:** this
-  has been reported in the original DXMT app and remains under investigation.
-  Close Deadlock, turn off its Fullscreen option in MacVolvo, and relaunch at a
-  resolution that fits your display before trying the in-game settings again.
-- **Steam store/profile flicker:** pages may flicker while loading.
+- **Deadlock UI or click positions shift after changing video settings:** close Deadlock,
+  turn off its Fullscreen option in MacVolvo, and relaunch at a resolution that fits your
+  display before changing in-game video settings.
+- **Steam store/profile flicker:** pages may flicker briefly while loading.
 
-See [v1.5 release notes](docs/releases/v1.5.md) for the current validation limits.
+See [v1.7 release notes](docs/releases/v1.7.md) (and [v1.6](docs/releases/v1.6.md) / [v1.5](docs/releases/v1.5.md)) for the current validation limits.
 
 ## Building from source
 
 See [build instructions](docs/BUILDING.md) and the [architecture notes](app/ARCHITECTURE.md).
 MacVolvo builds a custom CrossOver 26.3 Wine + DXMT runtime tuned for Apple Silicon unified
-memory, `WINEMSYNC`, CoreAudio low-latency voice/render, and raw-input mouselook; the
+memory, `WINEMSYNC`, CoreAudio/MMCSS Mach real-time audio, and raw-input mouselook; the
 launcher-specific pieces are the native setup/Steam worker (`scripts/portable_setup.m`,
 `scripts/portable_steam.h`), the Steam CEF wrapper (`scripts/webhelper_wrapper.c`), and the
 macOS app (`app/`). [docs/HANDOFF.md](docs/HANDOFF.md) records how the Steam window fix was found.

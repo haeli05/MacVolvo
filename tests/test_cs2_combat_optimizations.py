@@ -1,6 +1,7 @@
 """Verify CS2 gunfight optimizations across DXMT and the MacVolvo native worker."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -265,7 +266,12 @@ int main(int argc, const char **argv) { @autoreleasepool {
             self.assertTrue(res["legacy_merged"])
             self.assertTrue(res["deadlock_untouched"])
             self.assertEqual(res["namespace"], "macvolvo-cs2-v1")
-            self.assertEqual(res["prewarm_limit"], "1536")
+            mem_bytes = int(subprocess.check_output(["/usr/sbin/sysctl", "-n", "hw.memsize"], text=True).strip())
+            expected_prewarm = "384" if mem_bytes <= (9 << 30) else ("768" if mem_bytes <= (17 << 30) else "1536")
+            self.assertEqual(res["prewarm_limit"], expected_prewarm)
+            env8 = dict(os.environ, MV_TEST_PHYSICAL_MEMORY_GB="8")
+            res8 = json.loads(subprocess.check_output([str(exe), str(data_root)], env=env8, text=True).strip())
+            self.assertEqual(res8["prewarm_limit"], "384")
             self.assertEqual(res["events"][0]["stage"], "pipeline_cache_consolidated")
 
     def test_unified_perf_view_key_encoder_merge_and_state_cache(self):
@@ -794,7 +800,7 @@ int main() {
         self.assertIn("const bool check_minimized =", swapchain_cpp)
         self.assertIn("class [[nodiscard]] ScopedFastMath", conv_hpp)
         self.assertNotIn("std::make_unique<llvm::IRBuilder<>::FastMathFlagGuard>", conv_cpp)
-        self.assertIn("[v1.5 release notes](docs/releases/v1.5.md)", readme_md)
+        self.assertIn("[v1.7 release notes](docs/releases/v1.7.md)", readme_md)
         self.assertNotIn("v1.2 release notes", readme_md)
 
         # 5. Pass 3 optimizations: cached D3D11 shader/layout reflection, MTLBuffer slot dedup, QPC 1:1 fast path,
@@ -845,7 +851,9 @@ int main() {
         self.assertIn("blocks.pop_front()", ring_hpp)
         self.assertIn("shaderCompilerBackgroundPriority", pipeline_cpp)
         self.assertIn("shaderCompilerBackgroundPriority", portable_steam_h)
-        self.assertIn("dxgi.customVideoMemory = 6144", portable_steam_h)
+        self.assertIn("dxgi.customVideoMemory = 2560", portable_steam_h)
+        self.assertIn("dxgi.customVideoMemory = 4096", portable_steam_h)
+        self.assertIn("dxgi.customVideoMemory = 5120", portable_steam_h)
         self.assertIn("banned on r/macgaming", whats_new_swift)
         self.assertIn("WhatsNew.announcement", links_swift)
         self.assertIn("WhatsNew.announcement", sheets_swift)
@@ -865,8 +873,8 @@ int main() {
         self.assertIn("buffer_pool[pool_.front().id] = nullptr;", staging_cpp)
         self.assertIn("kMaxGlobalPreparedBitcode = 512;", pipeline_cpp)
         self.assertIn("if (!_logPath) return;", pipeline_cache_c)
-        self.assertIn("dxgi.customVideoMemory = 8192", portable_steam_h)
-        self.assertIn("dxgi.customVideoMemory = 11264", portable_steam_h)
+        self.assertIn("dxgi.customVideoMemory = 7168", portable_steam_h)
+        self.assertIn("dxgi.customVideoMemory = 10240", portable_steam_h)
 
 
 if __name__ == "__main__":

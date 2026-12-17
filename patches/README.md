@@ -249,9 +249,23 @@ Apple Silicon:
     `CachedSM50Shader::prepared_bitcode_` in `d3d11_pipeline_cache.cpp` to 4
     per-shader entries and `kMaxGlobalPreparedBitcode = 512` globally; skips
     1 Hz summary dictionary allocations in `pipeline_cache.c` via
-    `if (!_logPath) return;` when detail logging is off; and configures
-    proportional `dxgi.customVideoMemory` tiers (`6144` / `8192` / `11264` MB)
-    for 16 GB, 18 GB, and 24 GB Apple Silicon Macs.
+    `if (!_logPath) return;` when detail logging is off; configures
+    RAM-tiered `dxgi.customVideoMemory` budgets (`2560` / `4096` / `5120` /
+    `7168` / `10240` MB for 8 GB, 12 GB, 16 GB, 18 GB, and 24 GB Apple Silicon
+    Macs) plus `DXMT_PIPELINE_CACHE_STATE_LIMIT` (`512` / `1024` / `2048`),
+    right-sizes per-buffer rename slabs (`16` / `32` / `64` KB capped at `64`
+    slots per buffer instead of `256` KB, skipping `DynamicBuffer` on
+    `D3D11_USAGE_IMMUTABLE` buffers), drains idle `DynamicBuffer` /
+    `DynamicLinearTexture` / `StagingResource` spare pools completely after `30`
+    coherent chunks, makes `DynamicTexture` upload buffers lazy while keeping
+    initial data `GpuPrivate` for Apple Silicon lossless texture compression,
+    reduces `RingBumpState` staging blocks from `32` MB to `8` MB with rapid
+    post-burst trimming (`trim_coherent` in `ResourceInitializer` after `4` idle
+    ticks), and keeps DXMT's `EncodingThread`, `WaitForFinishThread`, and
+    `task_scheduler` fallback at `THREAD_PRIORITY_HIGHEST`
+    (`QOS_CLASS_USER_INTERACTIVE`) so compute-bound Metal encoding never
+    competes with `THREAD_PRIORITY_TIME_CRITICAL` audio mixer threads in XNU's
+    Mach real-time band.
 
 ## Wine
 
@@ -277,11 +291,14 @@ tenth of a second every 30 seconds. `WINESERVER_REGISTRY_LOG` names every change
 to a saved key (off unless set). Also fixes `WINEMSYNC` `server/msync.c`
 `tid_node` pool leaks (`i > 0` `unregister_wait` off-by-one, duplicate `tid`
 registration guard, `destroy_all_internal` `tid_map` cleanup), raises
-`MAX_POOL_NODES` to `0x100000` with rate-limited exhaustion logging, and raises
-the msync Mach port queue limit from `50` to `MACH_PORT_QLIMIT_MAX` (`1024`). Also
-elevates macOS `THREAD_PRIORITY_ABOVE_NORMAL` threads in `server/thread.c` to
+`MAX_POOL_NODES` to `0x100000` with demand-paged `calloc` bump allocation and
+rate-limited exhaustion logging, and raises
+the msync Mach port queue limit from `50` to `MACH_PORT_QLIMIT_MAX` (`1024`). Also elevates macOS `THREAD_PRIORITY_ABOVE_NORMAL` threads in `server/thread.c` to
 `THROUGHPUT_QOS_TIER_0` / `LATENCY_QOS_TIER_0` (`WINE_LEGACY_ABOVE_NORMAL_QOS=1`
-opts out).
+opts out), and grants `THREAD_PRIORITY_TIME_CRITICAL` (`effective_priority == 15`)
+audio mixer threads a bounded periodic Mach `THREAD_TIME_CONSTRAINT_POLICY`
+(`5 ms` compute / `10 ms` deadline per `20 ms` period, preemptible;
+`WINE_NO_RT_TIME_CRITICAL=1` opts out).
 
 `wine-ntdll-syscall-log.patch`: a DLL's Unix library is loaded without holding
 Wine's virtual-memory lock, which removes the 150–400 ms freezes that hit during
@@ -356,33 +373,39 @@ patches above:
 `oper_status`, `mtu`, link speed, and traffic counters from one routing snapshot
 instead of opening sockets and running ~150 `ioctl`/`sysctl` calls per poll.
 
-`wine-coreaudio-underrun.patch`: replaces the periodic timer sleep in
-`winecoreaudio.drv` with an event-driven `dispatch_semaphore_t` woken directly
-from CoreAudio's real-time render (`ca_render_cb`) and capture (`ca_capture_cb`)
-callbacks, raises `unix_timer_loop` to `QOS_CLASS_USER_INTERACTIVE` so shader
-compiler threads cannot starve audio or voice-chat wakeups during gunfights,
-adds low-water catch-up wakeups in `unix_release_render_buffer`
-(`held_frames < bufsize_frames / 2` and `(bufsize - held) >= period`) to
-eliminate 512-vs-480-frame CoreAudio/WASAPI drift without wakeup storms, scales
-shared output/input ring buffers to `4×` the hardware I/O quantum, moves
-`silence_buffer` `memset` outside `os_unfair_lock`, allocates capture
-`cap_buffer`/`wrap_buffer` before `AudioOutputUnitStart` (fixing a startup
-race/divide-by-zero), sizes `cap_bufsize_frames >= max(1024, resamp_period) * 6`
-(fixing silent 20 ms WASAPI microphone capture deadlocks), lowers
-`capture_resample` threshold to `1×` period when hardware and stream sample
-rates match, fixes capture ring overflow wraparound in both `ca_capture_cb` and
-`capture_resample` (fixing an upstream missing-modulo bug on `lcl_offs_frames`
-that caused `unix_get_capture_buffer` to underflow `chunk_frames` and hand
-`SDL3.dll` an out-of-bounds pointer on mic buffer stalls), guards
-`capture_resample` against mutating `local_buffer` while `getbuf_last` is
-active, adds allocation-failure guards for capture buffers, adds a transparent
-`IEEE_FLOAT` soft-knee peak limiter (bit-exact below `0.85`, capped at `±0.95`
-for inter-sample peak headroom, opt-out via `WINECOREAUDIO_NO_LIMITER=1`),
-configures `kAudioUnitSampleRateConverterComplexity_Normal` and medium render/SRC
-quality (`WINECOREAUDIO_HQ_SRC=1` opts out) to reduce Rosetta `Resampler2` load
-on `HALC_IOThread`, and
-adds 32-frame underrun de-click fade-out/fade-in ramps to prevent low-frequency
-bass cracking (`WINECOREAUDIO_LEGACY_TIMING=1` restores upstream).
+`wine-coreaudio-underrun.patch`: fixes WASAPI / SDL3 / CoreAudio underruns and
+teamfight crackling across `winecoreaudio.drv` and `avrt.dll`:
+- queries the output device's real `kAudioDevicePropertyBufferFrameSize` and
+  `kAudioDevicePropertyNominalSampleRate` in `unix_get_device_period` so
+  `IAudioClient3::GetSharedModeEnginePeriod` advertises `>= 2×` the CoreAudio
+  hardware quantum (`1024` frames / `21.33 ms` at `48 kHz`, `2048` at `96 kHz`)
+  instead of clamping `SDL3.dll`'s `WASAPI_WaitDevice` cushion down to `480`
+  frames (`< 512`-frame CoreAudio pull);
+- replaces the periodic timer sleep in `winecoreaudio.drv` with an event-driven
+  `dispatch_semaphore_t` woken directly from CoreAudio's real-time render
+  (`ca_render_cb`) and capture (`ca_capture_cb`) callbacks via atomic
+  `wake_pending`, places `unix_timer_loop` in Mach `THREAD_TIME_CONSTRAINT_POLICY`,
+  and chains immediate double-buffer refills in `unix_release_render_buffer`
+  whenever `held_frames <= period_frames`;
+- scales shared output ring buffers to `6×` the period/hardware quantum,
+  pre-allocates `tmp_buffer` in `unix_create_stream` (eliminating
+  `NtAllocateVirtualMemory` syscalls under `stream->lock`), and moves all float
+  limiting, silence fills, and `128`-frame (`2.67 ms`) continuous crossfade
+  underrun recovery outside `os_unfair_lock` in `ca_render_cb`;
+- implements real Windows MMCSS thread priority elevation and restoration in
+  `dlls/avrt/main.c` (`AvSetMmThreadCharacteristics*`, `AvSetMmThreadPriority`,
+  `AvRevertMmThreadCharacteristics`), promoting `"Pro Audio"` / `"Audio"` mixer
+  threads to `THREAD_PRIORITY_TIME_CRITICAL` and `"Games"` to
+  `THREAD_PRIORITY_HIGHEST`;
+- allocates capture `cap_buffer`/`wrap_buffer` before `AudioOutputUnitStart`,
+  sizes `cap_bufsize_frames >= max(1024, resamp_period) * 6`, lowers
+  `capture_resample` threshold to `1×` period when sample rates match, fixes
+  capture ring overflow wraparound and `lcl_offs_frames` modulo, adds a
+  transparent `IEEE_FLOAT` soft-knee peak limiter (bit-exact below `0.95`,
+  asymptote `±1.0`, opt-out via `WINECOREAUDIO_NO_LIMITER=1`), and configures
+  `kAudioUnitSampleRateConverterComplexity_Normal` and medium render/SRC quality
+  (`WINECOREAUDIO_HQ_SRC=1` opts out; `WINECOREAUDIO_LEGACY_TIMING=1` restores
+  upstream timing).
 
 Menus, Battle.net and every other program keep the standard behavior.
 

@@ -72,11 +72,11 @@ def extract(work, name, prefix=None):
 
 
 V1_PATCHES = {
-    'wine-server-registry-save.patch': '2b7ca3240a31c96875f517302cbb584885c5a4c2c9202c4e811810a92f8cae20',
+    'wine-server-registry-save.patch': '7cf6c8375e36bf1f408ad08696daf2ef8611ee98666a1a15b327093207faee71',
     'wine-ntdll-syscall-log.patch': 'fb03e80ea624948c0f78aa42051b1ec441af7fea6354d1e385c1757fff7e7c4b',
     'wine-win32u-display-log.patch': '1d0dae5d4810becf72bbb79d2259b97683f09481c91617ae543fd510d853aeff',
     'wine-winemac-activation.patch': '4bdf53d2ed4c1ab6890ed895057578fe09ba724ff26ead7ce6f4ba9dc25a4adf',
-    'wine-coreaudio-underrun.patch': 'd90cde8842baa16436502b817c1d74091adff08694936eb9a3e48f98bddf53c8',
+    'wine-coreaudio-underrun.patch': '5807a5255a5261db34ce2ba62d2e8b33c49e890175c7d16c1fa0a555c428bd78',
     'wine-nsiproxy-iflist-cache.patch': '71bdfa8fe2bdd68864ee70192f491a83ce2bc81f00d27e55ef2737b3a7004136',
 }
 

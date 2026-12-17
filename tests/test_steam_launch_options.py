@@ -154,8 +154,13 @@ int main(int argc, const char *argv[]) { @autoreleasepool {
         out = self.call(op="profile", text=text)["text"]
         cs2, deadlock = out.split("[deadlock.exe]")
         cores = os.cpu_count() or 8
-        expected_cs2 = max(4, min(8, cores // 2))
-        expected_deadlock = max(4, min(10, (cores * 2) // 3))
+        mem_bytes = int(subprocess.check_output(["/usr/sbin/sysctl", "-n", "hw.memsize"], text=True).strip())
+        mem_8gb = 0 < mem_bytes <= (9 << 30)
+        mem_12gb = (9 << 30) < mem_bytes <= (13 << 30)
+        mem_16gb = 0 < mem_bytes <= (17 << 30)
+        cap = 2 if mem_8gb else (3 if mem_12gb else (4 if mem_16gb else 99))
+        expected_cs2 = min(cap, max(4, min(8, cores // 2)))
+        expected_deadlock = min(cap, max(4, min(6, cores // 2)))
         self.assertIn(f"d3d11.shaderCompilerThreads = {expected_cs2}", cs2)
         self.assertIn("dxgi.fullscreenCanvasWidth = 1920", cs2)
         self.assertIn("dxgi.fullscreenCanvasHeight = 1080", cs2)
@@ -163,6 +168,17 @@ int main(int argc, const char *argv[]) { @autoreleasepool {
         self.assertIn("dxgi.fullscreenCanvasWidth = 2560", deadlock)
         self.assertIn("dxgi.fullscreenCanvasHeight = 1600", deadlock)
         self.assertEqual(out.count("d3d11.preferredMaxFrameRate = 0"), 2)
+
+        # Verify 8 GB Mac profile protects unified memory (2.5 GB VRAM budget, 2 shader compiler threads).
+        fixture8 = self.base / "input8.json"
+        fixture8.write_text(json.dumps({"options": self.options, "op": "profile", "text": text}))
+        env8 = dict(os.environ, MV_TEST_PHYSICAL_MEMORY_GB="8")
+        out8 = json.loads(subprocess.check_output([str(self.binary), str(fixture8)], env=env8, text=True))["text"]
+        cs2_8, deadlock_8 = out8.split("[deadlock.exe]")
+        self.assertIn("dxgi.customVideoMemory = 2560", cs2_8)
+        self.assertIn("d3d11.shaderCompilerThreads = 2", cs2_8)
+        self.assertIn("dxgi.customVideoMemory = 2560", deadlock_8)
+        self.assertIn("d3d11.shaderCompilerThreads = 2", deadlock_8)
 
 
 if __name__ == "__main__":

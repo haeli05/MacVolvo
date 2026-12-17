@@ -24,10 +24,10 @@ index 0f75d89..f8c3023 100644
  
  static void mach_set_error(kern_return_t mach_error)
 diff --git a/server/msync.c b/server/msync.c
-index eecf9b3..1bf10f2 100644
+index eecf9b3..01eeb3b 100644
 --- a/server/msync.c
 +++ b/server/msync.c
-@@ -150,7 +150,7 @@ struct tid_node
+@@ -150,37 +150,40 @@ struct tid_node
      int tid;
  };
  
@@ -36,24 +36,61 @@ index eecf9b3..1bf10f2 100644
  
  struct node_memory_pool
  {
-@@ -175,9 +175,15 @@ static void pool_init(void)
+     struct tid_node *nodes;
+     struct tid_node **free_nodes;
+-    unsigned int count;
++    unsigned int free_count;
++    unsigned int next_fresh;
+ };
+ 
+ static struct node_memory_pool *pool;
+ 
+ static void pool_init(void)
+ {
+-    unsigned int i;
+-    pool = malloc( sizeof(struct node_memory_pool) );
+-    pool->nodes = malloc( MAX_POOL_NODES * sizeof(struct tid_node) );
+-    pool->free_nodes = malloc( MAX_POOL_NODES * sizeof(struct tid_node *) );
+-    pool->count = MAX_POOL_NODES;
+-
+-    for (i = 0; i < MAX_POOL_NODES; i++)
+-        pool->free_nodes[i] = &pool->nodes[i];
++    pool = calloc( 1, sizeof(struct node_memory_pool) );
++    pool->nodes = calloc( MAX_POOL_NODES, sizeof(struct tid_node) );
++    pool->free_nodes = calloc( MAX_POOL_NODES, sizeof(struct tid_node *) );
+ }
  
  static inline struct tid_node *pool_alloc(void)
  {
+-    if (pool->count == 0)
 +    static int pool_exhausted_warned;
 +
-     if (pool->count == 0)
++    if (pool->free_count > 0)
++        return pool->free_nodes[--pool->free_count];
++    if (pool->next_fresh < MAX_POOL_NODES)
++        return &pool->nodes[pool->next_fresh++];
++
++    if (!pool_exhausted_warned)
      {
--        fprintf( stderr, "msync: warn: node memory pool exhausted\n" );
-+        if (!pool_exhausted_warned)
-+        {
-+            pool_exhausted_warned = 1;
-+            fprintf( stderr, "msync: warn: node memory pool exhausted\n" );
-+        }
-         return malloc( sizeof(struct tid_node) );
++        pool_exhausted_warned = 1;
+         fprintf( stderr, "msync: warn: node memory pool exhausted\n" );
+-        return malloc( sizeof(struct tid_node) );
      }
-     return pool->free_nodes[--pool->count];
-@@ -225,9 +231,12 @@ static inline struct tid_list *get_tid_list( unsigned int shm_idx )
+-    return pool->free_nodes[--pool->count];
++    return malloc( sizeof(struct tid_node) );
+ }
+ 
+ static inline void pool_free( struct tid_node *node )
+@@ -190,7 +193,7 @@ static inline void pool_free( struct tid_node *node )
+         free(node);
+         return;
+     }
+-    pool->free_nodes[pool->count++] = node;
++    pool->free_nodes[pool->free_count++] = node;
+ }
+ 
+ struct tid_list
+@@ -225,9 +228,12 @@ static inline struct tid_list *get_tid_list( unsigned int shm_idx )
  
  static inline void add_tid( unsigned int shm_idx, int tid )
  {
@@ -67,7 +104,7 @@ index eecf9b3..1bf10f2 100644
      new_node = pool_alloc();
      new_node->tid = tid;
  
-@@ -390,7 +399,21 @@ static inline void destroy_all_internal( unsigned int shm_idx )
+@@ -390,7 +396,21 @@ static inline void destroy_all_internal( unsigned int shm_idx )
  
      refcount = __atomic_sub_fetch( &obj->refcount, 1, __ATOMIC_SEQ_CST );
  
@@ -90,7 +127,7 @@ index eecf9b3..1bf10f2 100644
  }
  
  /*
-@@ -508,7 +531,7 @@ static void *mach_message_pump( void *args )
+@@ -508,7 +528,7 @@ static void *mach_message_pump( void *args )
              val = __atomic_load_n( &obj->low, __ATOMIC_SEQ_CST );
              if ((is_mutex && (val == 0 || val == ~0 || val == tid)) || (!is_mutex && val != 0))
              {
@@ -99,7 +136,7 @@ index eecf9b3..1bf10f2 100644
                  wake_tid( tid );
                  break;
              }
-@@ -623,7 +646,7 @@ void msync_init(void)
+@@ -623,7 +643,7 @@ void msync_init(void)
  
      MACH_CHECK_ERROR(mach_port_insert_right(mach_task_self(), receive_port, receive_port, MACH_MSG_TYPE_MAKE_SEND), "mach_port_insert_right");
  
@@ -287,10 +324,10 @@ index 5f6ac5d..528bd53 100644
      for (i = 0; i < save_branch_count; i++)
      {
 diff --git a/server/thread.c b/server/thread.c
-index af1f585..e64f838 100644
+index af1f585..b318a15 100644
 --- a/server/thread.c
 +++ b/server/thread.c
-@@ -293,6 +293,17 @@ static int get_mach_importance( int effective_priority )
+@@ -293,6 +293,28 @@ static int get_mach_importance( int effective_priority )
      return min + (effective_priority - 1) * range / 14;
  }
  
@@ -305,10 +342,21 @@ index af1f585..e64f838 100644
 +    return cached;
 +}
 +
++static int use_realtime_time_critical_policy(void)
++{
++    static int cached = -1;
++    if (cached < 0)
++    {
++        const char *v = getenv("WINE_NO_RT_TIME_CRITICAL");
++        cached = !(v && v[0] == '1' && v[1] == '\0');
++    }
++    return cached;
++}
++
  static void apply_thread_priority( struct thread *thread )
  {
      kern_return_t kr;
-@@ -323,10 +334,21 @@ static void apply_thread_priority( struct thread *thread )
+@@ -323,10 +345,21 @@ static void apply_thread_priority( struct thread *thread )
          latency_qos = LATENCY_QOS_TIER_3;
          break;
      case THREAD_PRIORITY_NORMAL: /* THREAD_QOS_LEGACY */
@@ -331,3 +379,25 @@ index af1f585..e64f838 100644
      case THREAD_PRIORITY_HIGHEST: /* THREAD_QOS_USER_INTERACTIVE */
          throughput_qos = THROUGHPUT_QOS_TIER_0;
          latency_qos = LATENCY_QOS_TIER_0;
+@@ -379,6 +412,21 @@ static void apply_thread_priority( struct thread *thread )
+                            (thread_policy_t)&thread_time_constraint_policy,
+                            THREAD_TIME_CONSTRAINT_POLICY_COUNT );
+     }
++    else if (effective_priority == 15 && use_realtime_time_critical_policy())
++    {
++        /* WASAPI / MMCSS "Pro Audio" mixer threads run at THREAD_PRIORITY_TIME_CRITICAL
++         * (effective_priority 15 in non-REALTIME_PRIORITY_CLASS games). Grant a bounded
++         * periodic Mach time-constraint policy (5 ms compute / 10 ms deadline per 20 ms
++         * period, preemptible) so audio mixing is never starved during combat spikes. */
++        struct thread_time_constraint_policy thread_time_constraint_policy;
++        thread_time_constraint_policy.period = mach_ticks_per_second / 50;
++        thread_time_constraint_policy.computation = mach_ticks_per_second / 200;
++        thread_time_constraint_policy.constraint = mach_ticks_per_second / 100;
++        thread_time_constraint_policy.preemptible = 1;
++        thread_policy_set( thread_port, THREAD_TIME_CONSTRAINT_POLICY,
++                           (thread_policy_t)&thread_time_constraint_policy,
++                           THREAD_TIME_CONSTRAINT_POLICY_COUNT );
++    }
+     mach_port_deallocate( mach_task_self(), thread_port );
+ }
+ 

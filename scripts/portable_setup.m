@@ -203,7 +203,7 @@ static NSMutableDictionary *wineEnv(NSString *engine) {
         @"DXMT_PIPELINE_CACHE_NAMESPACE":@"macvolvo-v1",
         // Chrome flags for Steam's browser (portable_steam.h); the worker's own environment
         // can set others, for testing.
-        @"WEBHELPER_EXTRA_ARGS":NSProcessInfo.processInfo.environment[@"WEBHELPER_EXTRA_ARGS"] ?: @"--use-angle=vulkan --disable-background-networking --renderer-process-limit=2 --wm-window-animations-disabled --animation-duration-scale=0 --enable-features=ThrottleDisplayNoneAndVisibilityHiddenCrossOriginIframes"}];
+        @"WEBHELPER_EXTRA_ARGS":NSProcessInfo.processInfo.environment[@"WEBHELPER_EXTRA_ARGS"] ?: @"--use-angle=vulkan --disable-background-networking --renderer-process-limit=1 --js-flags=--max-old-space-size=192 --disk-cache-size=33554432 --media-cache-size=16777216 --wm-window-animations-disabled --animation-duration-scale=0 --enable-features=ThrottleDisplayNoneAndVisibilityHiddenCrossOriginIframes"}];
 #ifdef MACVOLVO_GPTK4
     for(NSString *key in env.allKeys)if([key hasPrefix:@"DXMT_"])[env removeObjectForKey:key];
     [env addEntriesFromDictionary:@{@"CX_ACTIVE_GRAPHICS_BACKEND":@"d3dmetal",@"CX_GRAPHICS_BACKEND":@"d3dmetal",
@@ -492,7 +492,9 @@ static void prepare(void) {
     if(![fm fileExistsAtPath:marker])writeJSON(@{@"schema":@1,@"runtime":state()[@"active_runtime"]},marker);
     saveStage(@"preparing_environment");ownedPreparation=YES;
     // Update registry/drivers without running installed clients' login startup
-    // entries. Battle.net must be opened by launchClient with its CEF options.
+    // entries. Clear .update-timestamp so wineboot -u refreshes builtin PE DLLs
+    // (such as avrt.dll and DXMT) even when wine.inf's archived mtime matches.
+    [fm removeItemAtPath:join(prefix,@".update-timestamp") error:nil];
     if(waitTask(task(join(engine,@"bin/wine"),@[@"wineboot.exe",@"-u",@"-r"],wineEnv(engine),@"wineboot.log"),180))fail(@"environment_initialization_failed");
     if(waitTask(task(join(engine,@"bin/wineserver"),@[@"-w"],wineEnv(engine),@"wineboot-wait.log"),60))fail(@"environment_initialization_busy");
     if(![fm fileExistsAtPath:join(prefix,@"system.reg")])fail(@"environment_registry_missing");
@@ -550,8 +552,19 @@ static NSString *gameCacheNamespace(const MVGame *game) {
 static NSMutableDictionary *gameCacheEnvironment(NSMutableDictionary *env, const MVGame *game) {
 #ifndef MACVOLVO_GPTK4
     if(game) env[@"DXMT_PIPELINE_CACHE_NAMESPACE"]=gameCacheNamespace(game);
-    // Shipped winemetal.so clamps to StateCapacity (2048 in v1.3.1).
-    env[@"DXMT_PIPELINE_CACHE_PREWARM_LIMIT"]=@"1536";
+    NSString *ramOverride=NSProcessInfo.processInfo.environment[@"MV_TEST_PHYSICAL_MEMORY_GB"];
+    unsigned long long ram=ramOverride.integerValue>0 ? ((unsigned long long)ramOverride.integerValue<<30) : NSProcessInfo.processInfo.physicalMemory;
+    if(ram>0 && ram<=(9ULL<<30)) {
+        env[@"DXMT_PIPELINE_CACHE_STATE_LIMIT"]=@"512";
+        env[@"DXMT_PIPELINE_CACHE_PREWARM_LIMIT"]=@"384";
+    } else if(ram>0 && ram<=(17ULL<<30)) {
+        env[@"DXMT_PIPELINE_CACHE_STATE_LIMIT"]=@"1024";
+        env[@"DXMT_PIPELINE_CACHE_PREWARM_LIMIT"]=@"768";
+    } else {
+        // Shipped winemetal.so clamps to StateCapacity (2048 in v1.3.1).
+        env[@"DXMT_PIPELINE_CACHE_STATE_LIMIT"]=@"2048";
+        env[@"DXMT_PIPELINE_CACHE_PREWARM_LIMIT"]=@"1536";
+    }
 #else
     (void)game;
 #endif

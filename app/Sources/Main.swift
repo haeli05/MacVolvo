@@ -128,10 +128,16 @@ import Darwin
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows:Bool)->Bool { show();model.reopen();return false }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool { false }
     func applicationShouldTerminate(_ sender:NSApplication)->NSApplication.TerminateReply {
-        if model.quitsNow { return .terminateNow }
-        if !model.canCancel { show();model.notice="Finishing the current step. You can quit as soon as it completes.";return .terminateCancel }
-        model.cancel()
-        Task { while model.busy { try? await Task.sleep(for:.milliseconds(100)) };sender.reply(toApplicationShouldTerminate:true) }
+        if model.isPreview { return .terminateNow }
+        if !model.quitsNow {
+            if !model.canCancel { show();model.notice="Finishing the current step. You can quit as soon as it completes.";return .terminateCancel }
+            model.cancel()
+        }
+        Task {
+            while model.busy { try? await Task.sleep(for:.milliseconds(100)) }
+            await model.stopSessionForQuit()
+            sender.reply(toApplicationShouldTerminate:true)
+        }
         return .terminateLater
     }
 }

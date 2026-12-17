@@ -101,9 +101,18 @@ index c600d3d..b55b4b5 100644
    bool
    IsConstantZero(llvm::Value *Value) const {
 diff --git a/src/d3d11/d3d11_buffer.cpp b/src/d3d11/d3d11_buffer.cpp
-index 0df5c87..407351a 100644
+index 0df5c87..ed45f9f 100644
 --- a/src/d3d11/d3d11_buffer.cpp
 +++ b/src/d3d11/d3d11_buffer.cpp
+@@ -132,7 +132,7 @@ public:
+     D3D11_ASSERT(_.ptr() == nullptr);
+     structured = pDesc->MiscFlags & D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+     allow_raw_view = pDesc->MiscFlags & D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
+-    if (!(desc.BindFlags & kD3D11OutputBindFlags)) {
++    if (pDesc->Usage != D3D11_USAGE_IMMUTABLE && !(desc.BindFlags & kD3D11OutputBindFlags)) {
+       auto dynamic_flags = flags;
+       if (pDesc->Usage == D3D11_USAGE_DYNAMIC) {
+         dynamic_flags.set(BufferAllocationFlag::SuballocateFromLargePage);
 @@ -175,6 +175,12 @@ public:
      *pBindFlags = desc.BindFlags;
      return dynamic_;
@@ -1432,7 +1441,7 @@ index ab88588..51e5e9d 100644
    BOOL predicate_value = FALSE;
  };
 diff --git a/src/d3d11/d3d11_pipeline_cache.cpp b/src/d3d11/d3d11_pipeline_cache.cpp
-index df14fd5..ed7c031 100644
+index df14fd5..a462a79 100644
 --- a/src/d3d11/d3d11_pipeline_cache.cpp
 +++ b/src/d3d11/d3d11_pipeline_cache.cpp
 @@ -87,6 +87,8 @@ cs2ShaderOptEnabled() {
@@ -1498,7 +1507,7 @@ index df14fd5..ed7c031 100644
 +              ? THREAD_PRIORITY_BELOW_NORMAL
 +              : (Config::getInstance().getOption<bool>("d3d11.shaderCompilerNormalPriority", false)
 +                     ? THREAD_PRIORITY_NORMAL
-+                     : THREAD_PRIORITY_TIME_CRITICAL)) {};
++                     : THREAD_PRIORITY_HIGHEST)) {};
  };
  
  std::unique_ptr<MTLD3D11PipelineCacheBase>
@@ -1772,20 +1781,111 @@ index 17a1509..6de3259 100644
    double init_refresh_rate_ = DBL_MAX;
    int preferred_max_frame_rate = 0;
 diff --git a/src/d3d11/d3d11_texture_dynamic.cpp b/src/d3d11/d3d11_texture_dynamic.cpp
-index da9a7cc..8c87248 100644
+index da9a7cc..1cfc872 100644
 --- a/src/d3d11/d3d11_texture_dynamic.cpp
 +++ b/src/d3d11/d3d11_texture_dynamic.cpp
-@@ -137,7 +137,9 @@ HRESULT CreateDynamicTextureInternal(MTLD3D11Device *pDevice,
+@@ -7,6 +7,7 @@
+ #include "dxmt_texture.hpp"
+ #include "d3d11_resource.hpp"
+ #include "d3d11_enumerable.hpp"
++#include "thread.hpp"
+ 
+ namespace dxmt {
+ 
+@@ -15,6 +16,7 @@ namespace dxmt {
+ struct Subresource {
+   Rc<Buffer> buffer;
+   Rc<DynamicBuffer> dynamic;
++  uint32_t buffer_length;
+   uint32_t bytes_per_row;
+   uint32_t bytes_per_depth;
+ };
+@@ -23,6 +25,7 @@ template <typename tag_texture>
+ class DynamicTexture : public TResourceBase<tag_texture, IMTLMinLODClampable> {
+ private:
+   std::vector<Subresource> subresources_;
++  dxmt::mutex subresource_mutex_;
+   float min_lod = 0.0;
+ 
+   using SRVBase =
+@@ -56,7 +59,18 @@ public:
+   Rc<DynamicBuffer> dynamicTexture(UINT subresource, UINT *bytes_per_row,
+                                    UINT *bytes_per_depth) final {
+     if (subresource < subresources_.size()) {
++      std::lock_guard<dxmt::mutex> lock(subresource_mutex_);
+       auto &sub = subresources_[subresource];
++      if (!sub.dynamic.ptr()) {
++        Flags<BufferAllocationFlag> buffer_flags;
++        buffer_flags.set(BufferAllocationFlag::CpuWriteCombined, BufferAllocationFlag::SuballocateFromOnePage);
++#ifdef __i386__
++        buffer_flags.set(BufferAllocationFlag::CpuPlaced);
++#endif
++        sub.buffer = new Buffer(sub.buffer_length, this->m_parent->GetMTLDevice());
++        sub.buffer->rename(sub.buffer->allocate(buffer_flags));
++        sub.dynamic = new DynamicBuffer(sub.buffer.ptr(), buffer_flags);
++      }
+       *bytes_per_row = sub.bytes_per_row;
+       *bytes_per_depth = sub.bytes_per_depth;
+       return sub.dynamic;
+@@ -116,41 +130,36 @@ HRESULT CreateDynamicTextureInternal(MTLD3D11Device *pDevice,
+     if (FAILED(GetLinearTextureLayout(pDevice, finalDesc, sub.MipLevel, bpr, bpi, buf_len))) {
+       return E_FAIL;
+     }
+-    Flags<BufferAllocationFlag> buffer_flags;
+-    buffer_flags.set(BufferAllocationFlag::CpuWriteCombined, BufferAllocationFlag::SuballocateFromOnePage);
+-#ifdef __i386__
+-    buffer_flags.set(BufferAllocationFlag::CpuPlaced);
+-#endif
+     Subresource subresource;
+-    subresource.buffer = new Buffer(buf_len, pDevice->GetMTLDevice());
+-    subresource.buffer->rename(subresource.buffer->allocate(buffer_flags));
+-    subresource.dynamic = new DynamicBuffer(subresource.buffer.ptr(), buffer_flags);
++    subresource.buffer_length = buf_len;
+     subresource.bytes_per_row = bpr;
+     subresource.bytes_per_depth = bpi;
+ 
+     D3D11_ASSERT(subresources.size() == sub.SubresourceId);
+-    if (pInitialData) {
+-      // FIXME: should buffer be initialized? in theory they won't be read anyway
+-    }
+     subresources.push_back(std::move(subresource));
+   }
  
    auto texture = Rc<Texture>(new Texture(info, pDevice->GetMTLDevice()));
    Flags<TextureAllocationFlag> flags;
 -  flags.set(TextureAllocationFlag::GpuManaged);
-+  // Without initial CPU data, DynamicTexture is only populated by GPU blits from
-+  // its DynamicBuffer, so GpuPrivate enables Apple Silicon lossless compression.
-+  flags.set(pInitialData ? TextureAllocationFlag::GpuManaged : TextureAllocationFlag::GpuPrivate);
++  // DynamicTexture is only populated by GPU blits from ResourceInitializer or its
++  // lazily-allocated DynamicBuffer, so GpuPrivate enables Apple Silicon lossless compression.
++  flags.set(TextureAllocationFlag::GpuPrivate);
    flags.set(TextureAllocationFlag::ShaderReadonly);
++  texture->rename(texture->allocate(flags));
    if (pInitialData) {
-     auto default_allocation = texture->allocate(flags);
+-    auto default_allocation = texture->allocate(flags);
+-    InitializeTextureData(pDevice, default_allocation->texture(), finalDesc, pInitialData);
+-    texture->rename(std::move(default_allocation));
+-    *ppTexture =
+-        reinterpret_cast<typename tag::COM_IMPL *>(
+-          ref(new DynamicTexture<tag>(&finalDesc, std::move(texture), pDevice, std::move(subresources))));
+-  } else {
+-    texture->rename(texture->allocate(flags));
+-    *ppTexture = reinterpret_cast<typename tag::COM_IMPL *>(
+-      ref(new DynamicTexture<tag>(&finalDesc, std::move(texture), pDevice, std::move(subresources))));
++    MTL_DXGI_FORMAT_DESC format_desc;
++    MTLQueryDXGIFormat(pDevice->GetMTLDevice(), finalDesc.Format, format_desc);
++    auto &initializer = pDevice->GetDXMTDevice().queue().initializer;
++    for (auto &sub : EnumerateSubresources(finalDesc)) {
++      auto &data = pInitialData[sub.SubresourceId];
++      initializer.initWithData(
++          texture.ptr(), texture->current(), sub.ArraySlice, sub.MipLevel, data.pSysMem, data.SysMemPitch,
++          data.SysMemSlicePitch, format_desc.Flag
++      );
++    }
+   }
++  *ppTexture = reinterpret_cast<typename tag::COM_IMPL *>(
++      ref(new DynamicTexture<tag>(&finalDesc, std::move(texture), pDevice, std::move(subresources))));
+   return S_OK;
+ }
+ 
 diff --git a/src/d3d12/d3d12_command_queue.cpp b/src/d3d12/d3d12_command_queue.cpp
 index d74f162..5bfe370 100644
 --- a/src/d3d12/d3d12_command_queue.cpp
@@ -1800,18 +1900,21 @@ index d74f162..5bfe370 100644
          [&](auto encoder) { encoder.updateFence(fence_, WMTRenderStageFragment); }
      );
 diff --git a/src/dxgi/dxgi_adapter.cpp b/src/dxgi/dxgi_adapter.cpp
-index 673dd33..4559046 100644
+index 673dd33..7be9270 100644
 --- a/src/dxgi/dxgi_adapter.cpp
 +++ b/src/dxgi/dxgi_adapter.cpp
-@@ -263,6 +263,8 @@ public:
+@@ -263,7 +263,10 @@ public:
      // we don't actually care about MemorySegmentGroup
      if (options_.customVideoMemory > 0)
        pVideoMemoryInfo->Budget = uint64_t(options_.customVideoMemory) << 20;
-+    else if (device_.hasUnifiedMemory())
-+      pVideoMemoryInfo->Budget = (device_.recommendedMaxWorkingSetSize() * 2) / 3;
-     else
+-    else
++    else if (device_.hasUnifiedMemory()) {
++      const uint64_t ws = device_.recommendedMaxWorkingSetSize();
++      pVideoMemoryInfo->Budget = (ws > 0 && ws <= (6ull << 30)) ? (ws / 2) : ((ws * 2) / 3);
++    } else
        pVideoMemoryInfo->Budget = device_.recommendedMaxWorkingSetSize();
      pVideoMemoryInfo->CurrentUsage = device_.currentAllocatedSize();
+     pVideoMemoryInfo->AvailableForReservation = 0;
 diff --git a/src/dxmt/dxmt_binding_set.hpp b/src/dxmt/dxmt_binding_set.hpp
 index 741a58d..3fb9747 100644
 --- a/src/dxmt/dxmt_binding_set.hpp
@@ -1841,7 +1944,7 @@ index 741a58d..3fb9747 100644
    max_binding_64() const noexcept {
      uint64_t qword = dirty.qword(0);
 diff --git a/src/dxmt/dxmt_buffer.cpp b/src/dxmt/dxmt_buffer.cpp
-index e2eef5a..51937ad 100644
+index e2eef5a..8505a0a 100644
 --- a/src/dxmt/dxmt_buffer.cpp
 +++ b/src/dxmt/dxmt_buffer.cpp
 @@ -19,6 +19,8 @@
@@ -1853,7 +1956,63 @@ index e2eef5a..51937ad 100644
  #include "thread.hpp"
  #include "util_likely.hpp"
  #include "util_math.hpp"
-@@ -73,6 +75,7 @@ BufferAllocation::BufferAllocation(WMT::Device device, const WMTBufferInfo &info
+@@ -32,8 +34,9 @@ namespace dxmt {
+ std::atomic_uint64_t global_buffer_seq = {0};
+ 
+ static uint64_t
+-dynamicSuballocSlabBytes(bool large_slab) {
++dynamicSuballocSlabBytes(WMT::Device device, bool large_slab) {
+ #ifdef __i386__
++  (void)device;
+   (void)large_slab;
+   return DXMT_PAGE_SIZE;
+ #else
+@@ -49,7 +52,22 @@ dynamicSuballocSlabBytes(bool large_slab) {
+   }();
+   if (configured)
+     return configured;
+-  return large_slab ? 262144ull : 16384ull;
++  if (!large_slab)
++    return 16384ull;
++  static std::once_flag once;
++  static uint64_t auto_large_slab = 65536ull;
++  if (device.handle) {
++    std::call_once(once, [device]() mutable {
++      const uint64_t ws = device.recommendedMaxWorkingSetSize();
++      if (ws > 0 && ws <= (6ull << 30))
++        auto_large_slab = 16384ull; // 8 GB Macs: 16 KB page, zero multi-page bloat
++      else if (ws > 0 && ws <= (12ull << 30))
++        auto_large_slab = 32768ull; // 12–16 GB Macs: 32 KB slab
++      else
++        auto_large_slab = 65536ull; // >16 GB Macs: 64 KB v1.3 slab (down from 256 KB)
++    });
++  }
++  return auto_large_slab;
+ #endif
+ }
+ 
+@@ -61,18 +79,25 @@ BufferAllocation::BufferAllocation(WMT::Device device, const WMTBufferInfo &info
+   info_.length = std::max(info_.length, 256ull);
+   suballocation_size_ = info_.length;
+   if (flags_.test(BufferAllocationFlag::SuballocateFromOnePage)) {
+-    const uint64_t slab_bytes = dynamicSuballocSlabBytes(
+-        flags_.test(BufferAllocationFlag::SuballocateFromLargePage));
++    uint64_t slab_bytes = dynamicSuballocSlabBytes(
++        device, flags_.test(BufferAllocationFlag::SuballocateFromLargePage));
+     const uint64_t aligned_size = align(info_.length, 16ull);
++    // Cap per-buffer slot fanout at 64 so tiny 256 B CBs allocate one 16 KB
++    // Apple Silicon page (64 slots) instead of 256–1024 slots + FenceTrackers.
++    constexpr uint64_t kMaxSuballocSlots = 64ull;
++    const uint64_t capped_slab = std::max<uint64_t>(DXMT_PAGE_SIZE, aligned_size * kMaxSuballocSlots);
++    if (slab_bytes > capped_slab)
++      slab_bytes = capped_slab;
+     if (aligned_size * 2 <= slab_bytes) {
+       suballocation_size_ = (uint32_t)aligned_size;
+       suballocation_count_ = (uint32_t)(slab_bytes / aligned_size);
+-      info_.length = slab_bytes;
++      info_.length = (uint64_t)suballocation_size_ * (uint64_t)suballocation_count_;
+     }
+   }
    resource_trace.bytes(info_.length);
    fenceTrackers.resize(suballocation_count_);
    if (flags_.test(BufferAllocationFlag::CpuPlaced)) {
@@ -1861,7 +2020,7 @@ index e2eef5a..51937ad 100644
      placed_buffer = wsi::aligned_malloc(info_.length, DXMT_PAGE_SIZE);
      info_.memory.set(placed_buffer);
    }
-@@ -84,6 +87,16 @@ BufferAllocation::BufferAllocation(WMT::Device device, const WMTBufferInfo &info
+@@ -84,6 +109,16 @@ BufferAllocation::BufferAllocation(WMT::Device device, const WMTBufferInfo &info
  void
  BufferAllocation::free() {
    ResourceScope resource_trace(ResourceTelemetry::BufferRelease, this, info_.length);
@@ -1878,7 +2037,7 @@ index e2eef5a..51937ad 100644
    if (placed_buffer) {
      wsi::aligned_free(placed_buffer);
      placed_buffer = nullptr;
-@@ -191,7 +204,7 @@ Buffer::allocate(Flags<BufferAllocationFlag> flags) {
+@@ -191,7 +226,7 @@ Buffer::allocate(Flags<BufferAllocationFlag> flags) {
      options |= WMTResourceStorageModePrivate;
    }
    if (flags.test(BufferAllocationFlag::GpuManaged)) {
@@ -1887,7 +2046,7 @@ index e2eef5a..51937ad 100644
    }
    WMTBufferInfo info;
    info.memory.set(0);
-@@ -209,12 +222,12 @@ Buffer::rename(Rc<BufferAllocation> &&newAllocation) {
+@@ -209,12 +244,12 @@ Buffer::rename(Rc<BufferAllocation> &&newAllocation) {
  
  void
  Buffer::incRef() {
@@ -2165,7 +2324,7 @@ index 5aac820..6281c59 100644
      }
    };
 diff --git a/src/dxmt/dxmt_command_queue.cpp b/src/dxmt/dxmt_command_queue.cpp
-index 13337de..eccd649 100644
+index 13337de..d68eff7 100644
 --- a/src/dxmt/dxmt_command_queue.cpp
 +++ b/src/dxmt/dxmt_command_queue.cpp
 @@ -20,16 +20,99 @@
@@ -2377,6 +2536,24 @@ index 13337de..eccd649 100644
    if (frame_trace_) frame_trace_->span(FrameTelemetry::ChunkCapacity, frame_trace_owner_, frame_count, chunk_id, trace_start);
  
  #else
+@@ -196,7 +336,7 @@ uint32_t
+ CommandQueue::EncodingThread() {
+ #if ASYNC_ENCODING
+   env::setThreadName("dxmt-encode-thread");
+-  SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
++  SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+   uint64_t internal_seq = 1;
+   while (!stopped.load()) {
+     atomic_wait(ready_for_encode, internal_seq, std::memory_order_acquire);
+@@ -215,7 +355,7 @@ CommandQueue::EncodingThread() {
+ uint32_t
+ CommandQueue::WaitForFinishThread() {
+   env::setThreadName("dxmt-finish-thread");
+-  SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
++  SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+   uint64_t internal_seq = 1;
+   while (!stopped.load()) {
+     atomic_wait(ready_for_commit, internal_seq, std::memory_order_acquire);
 @@ -225,10 +365,12 @@ CommandQueue::WaitForFinishThread() {
      // autoreleased objects too. This thread lives for the whole game session.
      auto pool = WMT::MakeAutoreleasePool();
@@ -4043,7 +4220,7 @@ index de3e0b1..2fefebf 100644
  
  private:
 diff --git a/src/dxmt/dxmt_dynamic.cpp b/src/dxmt/dxmt_dynamic.cpp
-index ce7941e..413165d 100644
+index ce7941e..2cd1e56 100644
 --- a/src/dxmt/dxmt_dynamic.cpp
 +++ b/src/dxmt/dxmt_dynamic.cpp
 @@ -9,12 +9,12 @@ DynamicBuffer::DynamicBuffer(Buffer *buffer, Flags<BufferAllocationFlag> flags)
@@ -4071,8 +4248,8 @@ index ce7941e..413165d 100644
 -    }
 -    auto entry = fifo.front();
 -    if (entry.will_free_at > coherent_seq_id) {
-+  while (pool_.size() > 2 && coherent_seq_id > pool_.front().will_free_at &&
-+         (coherent_seq_id - pool_.front().will_free_at) > 120) {
++  while (!pool_.empty() && coherent_seq_id > pool_.front().will_free_at &&
++         (coherent_seq_id - pool_.front().will_free_at) > 30) {
 +    pool_.pop_front();
 +  }
 +  for (size_t i = pool_.size(); i-- > 0;) {
@@ -4130,8 +4307,8 @@ index ce7941e..413165d 100644
 -    }
 -    auto entry = fifo.front();
 -    if (entry.will_free_at > coherent_seq_id) {
-+  while (pool_.size() > 2 && coherent_seq_id > pool_.front().will_free_at &&
-+         (coherent_seq_id - pool_.front().will_free_at) > 120) {
++  while (!pool_.empty() && coherent_seq_id > pool_.front().will_free_at &&
++         (coherent_seq_id - pool_.front().will_free_at) > 30) {
 +    pool_.pop_front();
 +  }
 +  for (size_t i = pool_.size(); i-- > 0;) {
@@ -4543,7 +4720,7 @@ index 6a33000..06915b5 100644
  
  constexpr bool
 diff --git a/src/dxmt/dxmt_resource_initializer.cpp b/src/dxmt/dxmt_resource_initializer.cpp
-index 79c6845..5dcca7e 100644
+index 79c6845..7c35d42 100644
 --- a/src/dxmt/dxmt_resource_initializer.cpp
 +++ b/src/dxmt/dxmt_resource_initializer.cpp
 @@ -43,7 +43,8 @@ namespace dxmt {
@@ -4685,7 +4862,7 @@ index 79c6845..5dcca7e 100644
    return seq_id;
  }
  
-@@ -405,13 +452,23 @@ ResourceInitializer::flushToWait() {
+@@ -405,13 +452,27 @@ ResourceInitializer::flushToWait() {
    std::lock_guard<dxmt::mutex> lock(mutex_);
  
    if (idle()) {
@@ -4703,9 +4880,13 @@ index 79c6845..5dcca7e 100644
 +        return current_seq_id_ - 1;
 +    }
 +    if (!idle_trimmed_) {
-+      if (++idle_ticks_ >= kResourceInitializerIdleTrimTicks) {
-+        // All submitted upload commands have completed on the GPU; reclaim
-+        // map-load 32 MB upload blocks and the zero-fill buffer.
++      ++idle_ticks_;
++      if (idle_ticks_ == kResourceInitializerBurstTrimTicks) {
++        // Reclaim map-load upload burst blocks right away while keeping one warm
++        // block so trickle texture streaming does not pin gigabytes of wired RAM.
++        gpu_command_heap_allocator.trim_coherent(cached_coherent_seq_id, 1);
++      }
++      if (idle_ticks_ >= kResourceInitializerIdleTrimTicks) {
 +        gpu_command_heap_allocator.free_blocks(~0ull);
 +        zero_buffer_ = nullptr;
 +        zero_buffer_size_ = 0;
@@ -4716,7 +4897,7 @@ index 79c6845..5dcca7e 100644
    }
  
    return flushInternal();
-@@ -449,11 +506,13 @@ ResourceInitializer::encode(WMT::CommandBuffer cmdbuf) {
+@@ -449,11 +510,13 @@ ResourceInitializer::encode(WMT::CommandBuffer cmdbuf) {
  }
  
  WMT::Buffer
@@ -4732,20 +4913,24 @@ index 79c6845..5dcca7e 100644
  }
  
 diff --git a/src/dxmt/dxmt_resource_initializer.hpp b/src/dxmt/dxmt_resource_initializer.hpp
-index 187df0b..bf3e0d8 100644
+index 187df0b..761c575 100644
 --- a/src/dxmt/dxmt_resource_initializer.hpp
 +++ b/src/dxmt/dxmt_resource_initializer.hpp
-@@ -28,7 +28,8 @@ namespace dxmt {
+@@ -26,9 +26,11 @@
+ namespace dxmt {
+ 
  constexpr size_t kResourceInitializerCpuCommandHeapSize = 0x100000; // 1MB
- constexpr size_t kResourceInitializerGpuUploadHeapSize = 0x2000000; // 32MB
+-constexpr size_t kResourceInitializerGpuUploadHeapSize = 0x2000000; // 32MB
++constexpr size_t kResourceInitializerGpuUploadHeapSize = 0x800000; // 8MB
  constexpr size_t kResourceInitializerGpuUploadHeapAlignment = 256;
 -constexpr size_t kResourceInitializerChunks = 2;
 +constexpr size_t kResourceInitializerChunks = 32;
-+constexpr uint32_t kResourceInitializerIdleTrimTicks = 120;
++constexpr uint32_t kResourceInitializerBurstTrimTicks = 4;
++constexpr uint32_t kResourceInitializerIdleTrimTicks = 60;
  
  static_assert(kResourceInitializerChunks > 1);
  
-@@ -133,7 +134,7 @@ private:
+@@ -133,7 +135,7 @@ private:
      return false;
    }
  
@@ -4754,7 +4939,7 @@ index 187df0b..bf3e0d8 100644
  
    WMT::Buffer allocateZeroBuffer(size_t size);
  
-@@ -146,6 +147,8 @@ private:
+@@ -146,6 +148,8 @@ private:
    WMT::Reference<WMT::SharedEvent> upload_queue_event_;
    WMT::Reference<WMT::Buffer> zero_buffer_;
    size_t zero_buffer_size_ = 0;
@@ -4763,8 +4948,74 @@ index 187df0b..bf3e0d8 100644
    dxmt::mutex mutex_;
  
    void *cpu_command_heap;
+diff --git a/src/dxmt/dxmt_resource_log.hpp b/src/dxmt/dxmt_resource_log.hpp
+index 3b8509d..47fe004 100644
+--- a/src/dxmt/dxmt_resource_log.hpp
++++ b/src/dxmt/dxmt_resource_log.hpp
+@@ -1,6 +1,7 @@
+ #pragma once
+ 
+ #include "thread.hpp"
++#include "util_likely.hpp"
+ #include <algorithm>
+ #include <array>
+ #include <atomic>
+@@ -15,6 +16,8 @@
+ 
+ namespace dxmt {
+ 
++inline std::atomic<int8_t> g_resource_telemetry_state{0};
++
+ // Private experiment diagnostics. CPU call timings, never GPU execution times.
+ // Thread-sharded, try-once admission: no producer allocation, formatting, I/O or
+ // waiting after lazy initialization. Counters include short calls as well as
+@@ -49,19 +52,39 @@ public:
+ #endif
+   }
+   static ResourceTelemetry *get() noexcept {
++    int8_t s = g_resource_telemetry_state.load(std::memory_order_relaxed);
++    if (likely(s < 0))
++      return nullptr;
++    return getSlow();
++  }
++  static ResourceTelemetry *getSlow() noexcept {
+     // One instance per linked DLL. Different DLL instances have separate files.
+     static std::atomic<ResourceTelemetry *> live{nullptr};
+     static const bool initialized = []() noexcept {
+       const char *path = std::getenv("DXMT_RESOURCE_LOG");
+-      if (!path || !*path) return false;
+-      try { live.store(new ResourceTelemetry(path), std::memory_order_release); return true; }
+-      catch (...) { return false; }
++      if (!path || !*path) {
++        g_resource_telemetry_state.store(-1, std::memory_order_relaxed);
++        return false;
++      }
++      try {
++        live.store(new ResourceTelemetry(path), std::memory_order_release);
++        g_resource_telemetry_state.store(1, std::memory_order_release);
++        return true;
++      }
++      catch (...) {
++        g_resource_telemetry_state.store(-1, std::memory_order_relaxed);
++        return false;
++      }
+     }();
++    if (!initialized)
++      return nullptr;
+     struct Cleanup {
+-      ~Cleanup() { delete live.exchange(nullptr, std::memory_order_acq_rel); }
++      ~Cleanup() {
++        g_resource_telemetry_state.store(-1, std::memory_order_relaxed);
++        delete live.exchange(nullptr, std::memory_order_acq_rel);
++      }
+     };
+     static Cleanup cleanup;
+-    (void)initialized;
+     // Other process-static resource destructors may run after Cleanup. They
+     // observe null, never a destroyed unique_ptr or a dangling logger pointer.
+     return live.load(std::memory_order_acquire);
 diff --git a/src/dxmt/dxmt_ring_bump_allocator.hpp b/src/dxmt/dxmt_ring_bump_allocator.hpp
-index ecc7cfa..64b5a87 100644
+index ecc7cfa..b71cc55 100644
 --- a/src/dxmt/dxmt_ring_bump_allocator.hpp
 +++ b/src/dxmt/dxmt_ring_bump_allocator.hpp
 @@ -5,14 +5,41 @@
@@ -4778,6 +5029,7 @@ index ecc7cfa..64b5a87 100644
  
  namespace dxmt {
  
+-constexpr size_t kStagingBlockSize = 0x2000000; // 32MB
 +inline bool
 +isUnifiedMemoryDevice(WMT::Device device) noexcept {
 +  static std::once_flag once;
@@ -4803,15 +5055,24 @@ index ecc7cfa..64b5a87 100644
 +  );
 +}
 +
- constexpr size_t kStagingBlockSize = 0x2000000; // 32MB
++constexpr size_t kStagingBlockSize = 0x800000; // 8MB (oversized uploads use immediate-free adhoc blocks)
  constexpr size_t kStagingBlockSizeForDeferredContext = 0x200000; // 2MB
 -constexpr size_t kStagingBlockLifetime = 300;
-+constexpr size_t kStagingBlockLifetime = 120;
-+constexpr size_t kStagingIdleReleaseLifetime = 600;
++constexpr size_t kStagingBlockLifetime = 24;
++constexpr size_t kStagingIdleReleaseLifetime = 90;
  
  template <typename Allocator, size_t BlockSize = kStagingBlockSize, class mutex = dxmt::mutex> class RingBumpState {
  
-@@ -45,7 +72,7 @@ private:
+@@ -27,6 +54,8 @@ public:
+ 
+   void free_blocks(uint64_t coherent_id);
+ 
++  void trim_coherent(uint64_t coherent_id, size_t keep_blocks);
++
+ private:
+   struct Allocation {
+     size_t allocated_size;
+@@ -45,7 +74,7 @@ private:
      return {allocation.block, offset};
    };
  
@@ -4820,7 +5081,7 @@ index ecc7cfa..64b5a87 100644
    mutex mutex_;
    Allocator allocator_;
  };
-@@ -66,6 +93,7 @@ public:
+@@ -66,6 +95,7 @@ public:
      Block() = default;
      Block(const Block &copy) = delete;
      Block(Block &&move) = default;
@@ -4828,7 +5089,7 @@ index ecc7cfa..64b5a87 100644
    };
  
    Block
-@@ -93,14 +121,16 @@ public:
+@@ -93,14 +123,16 @@ public:
    class Block {
    public:
      WMT::Reference<WMT::Buffer> buffer;
@@ -4847,7 +5108,7 @@ index ecc7cfa..64b5a87 100644
      };
  
      Block() = default;
-@@ -110,7 +140,23 @@ public:
+@@ -110,7 +142,23 @@ public:
        buffer = std::move(move.buffer);
        gpu_address = move.gpu_address;
        mapped_address = move.mapped_address;
@@ -4871,7 +5132,7 @@ index ecc7cfa..64b5a87 100644
      };
    };
  
-@@ -124,6 +170,9 @@ public:
+@@ -124,6 +172,9 @@ public:
      info.length = block_size;
      block.buffer = device_.newBuffer(info);
      block.gpu_address = info.gpu_address;
@@ -4881,7 +5142,7 @@ index ecc7cfa..64b5a87 100644
      return block;
    };
  
-@@ -146,6 +195,15 @@ public:
+@@ -146,6 +197,15 @@ public:
        ptr = move.ptr;
        move.ptr = nullptr;
      };
@@ -4897,7 +5158,7 @@ index ecc7cfa..64b5a87 100644
  
      ~Block() {
        if (ptr) {
-@@ -169,8 +227,8 @@ RingBumpState<Allocator, BlockSize, mutex>::allocate(
+@@ -169,8 +229,8 @@ RingBumpState<Allocator, BlockSize, mutex>::allocate(
      uint64_t seq_id, uint64_t coherent_id, size_t size, size_t alignment
  ) {
    std::lock_guard<mutex> lock(mutex_);
@@ -4908,7 +5169,7 @@ index ecc7cfa..64b5a87 100644
      if ((align(latest.allocated_size, alignment) + size) > latest.total_size) {
        break;
      }
-@@ -189,17 +247,19 @@ template <typename Allocator, size_t BlockSize, class mutex>
+@@ -189,17 +249,21 @@ template <typename Allocator, size_t BlockSize, class mutex>
  void
  RingBumpState<Allocator, BlockSize, mutex>::free_blocks(uint64_t coherent_id) {
    std::lock_guard<mutex> lock(mutex_);
@@ -4924,10 +5185,12 @@ index ecc7cfa..64b5a87 100644
 -    if (expired || adhoc) {
 +    const bool flush_all = (coherent_id == ~0ull);
 +    const bool adhoc = (front.total_size != BlockSize);
++    const bool burst_excess = (blocks.size() > 3) &&
++                              ((coherent_id - front.last_used_seq_id) > 4 || front.inc_time_to_live > 4);
 +    const bool expired = (coherent_id - front.last_used_seq_id) > kStagingBlockLifetime ||
 +                         front.inc_time_to_live > kStagingBlockLifetime;
 +    const bool idle_release = (coherent_id - front.last_used_seq_id) > kStagingIdleReleaseLifetime;
-+    if (flush_all || adhoc || idle_release || (expired && blocks.size() > 1)) {
++    if (flush_all || adhoc || burst_excess || idle_release || (expired && blocks.size() > 1)) {
        // Scope ends after Block and its Metal references have been destroyed.
        ResourceScope release_trace(ResourceTelemetry::HeapRelease, this, front.total_size);
 -      fifo.pop();
@@ -4935,7 +5198,25 @@ index ecc7cfa..64b5a87 100644
        continue;
      }
      front.inc_time_to_live++;
-@@ -212,34 +272,36 @@ RingBumpState<Allocator, BlockSize, mutex>::Allocation &
+@@ -207,39 +271,54 @@ RingBumpState<Allocator, BlockSize, mutex>::free_blocks(uint64_t coherent_id) {
+   }
+ };
+ 
++template <typename Allocator, size_t BlockSize, class mutex>
++void
++RingBumpState<Allocator, BlockSize, mutex>::trim_coherent(uint64_t coherent_id, size_t keep_blocks) {
++  std::lock_guard<mutex> lock(mutex_);
++  while (blocks.size() > keep_blocks) {
++    auto &front = blocks.front();
++    if (front.last_used_seq_id > coherent_id)
++      break;
++    ResourceScope release_trace(ResourceTelemetry::HeapRelease, this, front.total_size);
++    blocks.pop_front();
++  }
++};
++
+ template <typename Allocator, size_t BlockSize, class mutex>
+ RingBumpState<Allocator, BlockSize, mutex>::Allocation &
  RingBumpState<Allocator, BlockSize, mutex>::allocate_or_reuse_block(
      uint64_t seq_id, uint64_t coherent_id, size_t block_size
  ) {
@@ -4992,7 +5273,7 @@ index ecc7cfa..64b5a87 100644
  } // namespace dxmt
 \ No newline at end of file
 diff --git a/src/dxmt/dxmt_staging.cpp b/src/dxmt/dxmt_staging.cpp
-index 80a3d62..be0ec3d 100644
+index 80a3d62..02d6d11 100644
 --- a/src/dxmt/dxmt_staging.cpp
 +++ b/src/dxmt/dxmt_staging.cpp
 @@ -17,12 +17,12 @@ StagingResource::StagingResource(
@@ -5020,8 +5301,8 @@ index 80a3d62..be0ec3d 100644
 -    }
 -    auto entry = fifo.front();
 -    if (entry.will_free_at > coherent_seq_id) {
-+  while (pool_.size() > 1 && coherent_seq_id > pool_.front().will_free_at &&
-+         (coherent_seq_id - pool_.front().will_free_at) > 120) {
++  while (!pool_.empty() && coherent_seq_id > pool_.front().will_free_at &&
++         (coherent_seq_id - pool_.front().will_free_at) > 30) {
 +    if (pool_.front().id != immediate_name_ && pool_.front().id < buffer_pool.size())
 +      buffer_pool[pool_.front().id] = nullptr;
 +    pool_.pop_front();
@@ -5100,6 +5381,19 @@ index e933dfd..5889717 100644
    dxmt::mutex mutex_;
    bool mapped = false;
    // prevent read from staging before
+diff --git a/src/dxmt/dxmt_tasks.hpp b/src/dxmt/dxmt_tasks.hpp
+index a5c8c9d..0154bb6 100644
+--- a/src/dxmt/dxmt_tasks.hpp
++++ b/src/dxmt/dxmt_tasks.hpp
+@@ -20,7 +20,7 @@ public:
+   void submit(Task task);
+ 
+   task_scheduler(uint64_t requested_max_threads = 0,
+-                 int worker_priority = THREAD_PRIORITY_TIME_CRITICAL);
++                 int worker_priority = THREAD_PRIORITY_HIGHEST);
+   ~task_scheduler();
+ 
+   uint64_t
 diff --git a/src/dxmt/dxmt_texture.cpp b/src/dxmt/dxmt_texture.cpp
 index bb42216..b118482 100644
 --- a/src/dxmt/dxmt_texture.cpp
@@ -5244,6 +5538,18 @@ index fe4aed3..c39a343 100644
  
    void incRef();
    void decRef();
+diff --git a/src/replay/selftest.cpp b/src/replay/selftest.cpp
+index d869407..e93ae34 100644
+--- a/src/replay/selftest.cpp
++++ b/src/replay/selftest.cpp
+@@ -13,6 +13,7 @@
+ #include <windows.h>
+ #include <cmath>
+ #include <cstdio>
++#include <cstdlib>
+ #include <cstring>
+ #include <vector>
+ 
 diff --git a/src/util/util_bit.hpp b/src/util/util_bit.hpp
 index f2af5d6..7b501f2 100644
 --- a/src/util/util_bit.hpp
@@ -5265,6 +5571,20 @@ index f2af5d6..7b501f2 100644
  }
  
  inline uint32_t tzcnt(uint32_t n) {
+diff --git a/src/util/util_win32_compat.h b/src/util/util_win32_compat.h
+index e4a556a..6662a4d 100644
+--- a/src/util/util_win32_compat.h
++++ b/src/util/util_win32_compat.h
+@@ -7,6 +7,9 @@
+ #include "log/log.hpp"
+ 
+ #define THREAD_PRIORITY_TIME_CRITICAL 15
++#ifndef THREAD_PRIORITY_HIGHEST
++#define THREAD_PRIORITY_HIGHEST 2
++#endif
+ 
+ inline HANDLE GetCurrentProcess() {
+   dxmt::Logger::warn("GetCurrentProcess not implemented.");
 diff --git a/src/winemetal/Metal.hpp b/src/winemetal/Metal.hpp
 index 267d15d..b915214 100644
 --- a/src/winemetal/Metal.hpp
@@ -5306,6 +5626,55 @@ index 267d15d..b915214 100644
    void
    presentDrawable(MetalDrawable drawable) {
      MTLCommandBuffer_presentDrawable(handle, drawable);
+diff --git a/src/winemetal/unix/pipeline_cache.c b/src/winemetal/unix/pipeline_cache.c
+index 429c68a..22a02ae 100644
+--- a/src/winemetal/unix/pipeline_cache.c
++++ b/src/winemetal/unix/pipeline_cache.c
+@@ -112,7 +112,7 @@ typedef struct { char key[65]; id<MTLRenderPipelineState> state; double cost_us;
+   BOOL _offline, _offlineVerify, _preferExpensive;
+   double _minimumPrepareCost;
+   double _startupDeadline;
+-  unsigned _prewarmLimit, _startupBudget;
++  unsigned _prewarmLimit, _stateLimit, _startupBudget;
+   int _fileLock;
+   uint64_t _diskBytes, _logBytes, _activeArchiveBytes;
+   unsigned _recipeFiles, _libraryFiles, _archiveFiles;
+@@ -193,7 +193,8 @@ typedef struct { char key[65]; id<MTLRenderPipelineState> state; double cost_us;
+   const char *log = getenv("DXMT_PIPELINE_CACHE_LOG");
+   if (log && log[0] == '/')
+     _logPath = [[NSString stringWithFormat:@"%s-%d.jsonl", log, getpid()] copy];
+-  _prewarmLimit = envUnsigned("DXMT_PIPELINE_CACHE_PREWARM_LIMIT", 128, StateCapacity);
++  _stateLimit = MAX(64, envUnsigned("DXMT_PIPELINE_CACHE_STATE_LIMIT", StateCapacity, StateCapacity));
++  _prewarmLimit = envUnsigned("DXMT_PIPELINE_CACHE_PREWARM_LIMIT", 128, _stateLimit);
+   _diagnosticLimit = MAX(4096, envUnsigned("DXMT_PIPELINE_CACHE_LOG_SEGMENT_BYTES", DiagnosticByteLimit, DiagnosticByteLimit));
+   unsigned budget = envUnsigned("DXMT_PIPELINE_CACHE_PREWARM_MS", 10000, 10000);
+   _preferExpensive = envUnsigned("DXMT_PIPELINE_CACHE_PREFER_EXPENSIVE", 0, 1) != 0;
+@@ -305,6 +306,7 @@ typedef struct { char key[65]; id<MTLRenderPipelineState> state; double cost_us;
+ }
+ 
+ - (void)summary {
++  if (!_logPath) return;
+   [self event:@"summary" values:@{
+     @"hits": @(atomic_load(&_hits)), @"misses": @(atomic_load(&_misses)),
+     @"archive_lookup_hits": @(atomic_load(&_archiveLookupHits)), @"archive_lookup_misses": @(atomic_load(&_archiveLookupMisses)),
+@@ -883,7 +885,7 @@ typedef struct { char key[65]; id<MTLRenderPipelineState> state; double cost_us;
+     // A zero-budget caller can arrive before the worker inventories disk.
+     // Distinguish unknown historical membership from a genuinely new recipe.
+     if (reason) *reason = _knownRecipeKeys ? 2 : 4;
+-    for (unsigned i = 0; i < StateCapacity; ++i) {
++    for (unsigned i = 0; i < _stateLimit; ++i) {
+       if (_states[i].state && !strcmp(_states[i].key, text)) {
+         result = [_states[i].state retain]; _states[i].tick = ++_tick;
+         if (cost) *cost = _states[i].cost_us;
+@@ -906,7 +908,7 @@ typedef struct { char key[65]; id<MTLRenderPipelineState> state; double cost_us;
+   id<MTLRenderPipelineState> retained = [state retain], retired = nil;
+   if (!os_unfair_lock_trylock(&_lock)) { atomic_fetch_add(&_stateContentions, 1); [retained release]; return; }
+   unsigned selected = 0;
+-  for (unsigned i = 0; i < StateCapacity; ++i) {
++  for (unsigned i = 0; i < _stateLimit; ++i) {
+     if (!_states[i].state || !strcmp(_states[i].key, text)) { selected = i; break; }
+     if (_states[i].cost_us < _states[selected].cost_us ||
+         (_states[i].cost_us == _states[selected].cost_us && _states[i].tick < _states[selected].tick)) selected = i;
 diff --git a/src/winemetal/unix/winemetal_unix.c b/src/winemetal/unix/winemetal_unix.c
 index f09462b..918e89b 100644
 --- a/src/winemetal/unix/winemetal_unix.c
