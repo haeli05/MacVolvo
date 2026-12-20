@@ -267,6 +267,22 @@ Apple Silicon:
     competes with `THREAD_PRIORITY_TIME_CRITICAL` audio mixer threads in XNU's
     Mach real-time band.
 
+`dxmt-swap-device-context-state.patch` implements `ID3D11DeviceContext1::SwapDeviceContextState`
+and full `ID3D11Device1::CreateDeviceContextState` validation so Steam Client `1797451042+`
+(`gameoverlayrenderer64.dll`) no longer hits `UNIMPLEMENTED("SwapDeviceContextState")` -> `abort()`
+on frame 1 in Deadlock and CS2:
+- Fixes `BindingSet` move constructor and move assignment (including self-move guard) to clear
+  the moved-from `bound`/`dirty`/`hazard` bitsets so moved state objects do not retain stale slots.
+- Clears `ArgumentEncodingContext::so_` in `clearState()`, restores stream-output targets and
+  predication compatibility flags in `RestoreEncodingContextState()`, and adds safe default member
+  initializers to `D3D11ContextState` stage structs plus storage inside `MTLD3D11DeviceContextState`.
+- Validates `pFeatureLevels`, `FeatureLevels`, and `EmulatedInterface` (`ID3D10Device`/`ID3D10Device1`/
+  `ID3D11Device`/`ID3D11Device1`) in `CreateDeviceContextState` and selects the first supported
+  feature level `<= GetFeatureLevel()`.
+- Implements `SwapDeviceContextState` on `MTLD3D11ImmediateContext` (device-ownership check, lazy
+  initial state allocation, self-swap fast path, and `ResetEncodingContextState()` / state swap /
+  `RestoreEncodingContextState()`) and logs a one-time warning no-op on `MTLD3D11DeferredContext`.
+
 ## Wine
 
 These apply to the `sources/wine` subtree of the

@@ -9,5 +9,7 @@ enum WhatsNew {
          "Aligns CoreAudio's shared WASAPI engine period with SDL3's native 1024-frame mix buffer (eliminating 480-vs-512 frame underruns), enables real MMCSS Pro Audio Mach real-time thread scheduling via avrt.dll and wineserver, and runs lock-free CoreAudio DSP with 128-frame crossfades."),
         ("power.circle.fill","Clean Wine & Steam shutdown on Quit",
          "Quitting MacVolvo (Cmd+Q or menu Quit) now cleanly stops background Wine, Steam, and wineserver processes before exiting so nothing lingers in the Dock or Activity Monitor, while retaining v1.6's Fraunces redesign, flat icon, and APFS free-space fix."),
+        ("checkmark.shield.fill","Steam Overlay crash fix (build 1797451042+)",
+         "Implements ID3D11DeviceContext1::SwapDeviceContextState in DXMT so Deadlock and CS2 boot cleanly under Steam Client build 1797451042+ instead of aborting on frame 1 when Steam's overlay swaps device context state."),
     ]
 }

@@ -14,14 +14,16 @@ Developer ID signed, Apple notarized and stapled.
 [Report a bug](https://github.com/haeli05/MacVolvo/issues) ·
 [Sponsor on GitHub](https://github.com/sponsors/haeli05)
 
-> **v1.7.** 8 GB & 16 GB unified-memory overhaul, Deadlock 6v6 teamfight audio fix, and
-> clean Quit shutdown: cuts DXMT multi-frame buffer & upload-pool overhead by **63%**, adds
+> **v1.7.** 8 GB & 16 GB unified-memory overhaul, Deadlock 6v6 teamfight audio fix,
+> Steam Overlay `SwapDeviceContextState` crash fix (Steam build `1797451042+`), and clean
+> Quit shutdown: cuts DXMT multi-frame buffer & upload-pool overhead by **63%**, adds
 > dedicated `2.5 GB` / `4 GB` / `5 GB` VRAM & PSO tiers for 8 GB, 12 GB, and 16 GB Macs
 > (fixing post-v1.3 `11+ GB` CS2 RAM usage), aligns CoreAudio/WASAPI with `SDL3.dll`'s
 > `1024`-frame buffer plus Mach real-time `avrt.dll` `"Pro Audio"` scheduling and lock-free
-> `128`-frame crossfades, stops Wine/Steam cleanly on `Cmd+Q`, and includes `v1.6`'s
-> Fraunces UI redesign, full-width hover game bands, flat geometric icon, and APFS
-> purgeable free-space fix for Steam installs.
+> `128`-frame crossfades, implements `ID3D11DeviceContext1::SwapDeviceContextState` in DXMT
+> so Deadlock and CS2 boot cleanly under Steam Overlay, stops Wine/Steam cleanly on `Cmd+Q`,
+> and includes `v1.6`'s Fraunces UI redesign, full-width hover game bands, flat geometric
+> icon, and APFS purgeable free-space fix for Steam installs.
 > Read the [release notes](docs/releases/v1.7.md) before downloading.
 >
 > **Support MacVolvo:** [GitHub Sponsors](https://github.com/sponsors/haeli05) · ETH / EVM tokens: `0xF9E02474ae3A1615Aa64B4Ce6B1e9fdA0196358e`

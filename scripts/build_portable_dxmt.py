@@ -79,6 +79,12 @@ def build(work,tools,jobs,signing=SIGNING):
     check=subprocess.run(['git','apply','--check',str(unified_perf)],cwd=source,capture_output=True)
     if check.returncode==0:run('git','apply',unified_perf,cwd=source)
     else:run('git','apply','--reverse','--check',unified_perf,cwd=source)
+    # Steam Overlay (build 1797451042+): implement ID3D11DeviceContext1::SwapDeviceContextState.
+    swap_ctx_state=ROOT/'patches/dxmt-swap-device-context-state.patch'
+    if hashlib.sha256(swap_ctx_state.read_bytes()).hexdigest()!='f8f38ca024cf3e5e4472ca58c4972567924be07a08b37facbb80dba847256386':raise ValueError('SwapDeviceContextState patch changed')
+    check=subprocess.run(['git','apply','--check',str(swap_ctx_state)],cwd=source,capture_output=True)
+    if check.returncode==0:run('git','apply',swap_ctx_state,cwd=source)
+    else:run('git','apply','--reverse','--check',swap_ctx_state,cwd=source)
     wrapper=source/'portable_metal.py'
     shutil.copy2(ROOT/'scripts/portable_metal.py',wrapper);wrapper.chmod(0o755)
     env=os.environ.copy();env.pop('DESTDIR',None)
@@ -103,6 +109,7 @@ def build(work,tools,jobs,signing=SIGNING):
         'performance_patch_sha256':hashlib.sha256(performance.read_bytes()).hexdigest(),
         'metalfx_patch_sha256':hashlib.sha256(metalfx.read_bytes()).hexdigest(),'nvapi':NVAPI,
         'unified_perf_patch_sha256':hashlib.sha256(unified_perf.read_bytes()).hexdigest(),
+        'swap_context_state_patch_sha256':hashlib.sha256(swap_ctx_state.read_bytes()).hexdigest(),
         'nvngx_certificate_sha256':hashlib.sha256((signing/sign_pe.LEAF).read_bytes()).hexdigest(),
         'portable_metal_patch_sha256':hashlib.sha256(portable_patch.read_bytes()).hexdigest(),
         'portable_metal_wrapper_sha256':hashlib.sha256(wrapper.read_bytes()).hexdigest(),

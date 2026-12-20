@@ -1,0 +1,284 @@
+diff --git a/src/dxmt/dxmt_binding_set.hpp b/src/dxmt/dxmt_binding_set.hpp
+index 3fb9747..5dc7b3c 100644
+--- a/src/dxmt/dxmt_binding_set.hpp
++++ b/src/dxmt/dxmt_binding_set.hpp
+@@ -24,14 +24,22 @@ public:
+     bound = move.bound;
+     dirty = move.bound; // intended behavior
+     hazard = move.hazard;
++    move.bound.clearAll();
++    move.dirty.clearAll();
++    move.hazard.clearAll();
+   };
+ 
+   BindingSet &
+   operator=(BindingSet &&move) {
++    if (this == &move)
++      return *this;
+     storage = std::move(move.storage);
+     bound = move.bound;
+     dirty = move.bound; // intended behavior
+     hazard = move.hazard;
++    move.bound.clearAll();
++    move.dirty.clearAll();
++    move.hazard.clearAll();
+     return *this;
+   }
+ 
+diff --git a/src/dxmt/dxmt_context.hpp b/src/dxmt/dxmt_context.hpp
+index 46dd37d..f93cb4f 100644
+--- a/src/dxmt/dxmt_context.hpp
++++ b/src/dxmt/dxmt_context.hpp
+@@ -533,6 +533,7 @@ public:
+     resview_ = {{}};
+     om_uav_ = {{}};
+     cs_uav_ = {{}};
++    so_ = {{}};
+   }
+ 
+   template <PipelineKind kind> void encodeVertexBuffers(uint32_t ia_slot_mask, uint64_t argument_buffer_offset);
+diff --git a/src/d3d11/d3d11_context_state.hpp b/src/d3d11/d3d11_context_state.hpp
+index 51e5e9d..914c7d1 100644
+--- a/src/d3d11/d3d11_context_state.hpp
++++ b/src/d3d11/d3d11_context_state.hpp
+@@ -108,9 +108,9 @@ struct D3D11InputAssemblerStageState {
+   /**
+   either DXGI_FORMAT_R16_UINT or DXGI_FORMAT_R32_UINT
+   */
+-  DXGI_FORMAT IndexBufferFormat;
+-  UINT IndexBufferOffset;
+-  D3D11_PRIMITIVE_TOPOLOGY Topology;
++  DXGI_FORMAT IndexBufferFormat = DXGI_FORMAT_UNKNOWN;
++  UINT IndexBufferOffset = 0;
++  D3D11_PRIMITIVE_TOPOLOGY Topology = D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
+ };
+ 
+ struct D3D11OutputMergerStageState {
+@@ -118,17 +118,17 @@ struct D3D11OutputMergerStageState {
+   WMTPixelFormat RTVFormats[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
+   Com<D3D11DepthStencilView, false> DSV;
+   WMTPixelFormat DSVFormat = WMTPixelFormatInvalid;
+-  UINT NumRTVs;
++  UINT NumRTVs = 0;
+ 
+   UAVBindingSet UAVs;
+   UINT MinUAVBinding = D3D11_1_UAV_SLOT_COUNT;
+   UINT MaxUAVBinding = 0;
+ 
+-  IMTLD3D11DepthStencilState* DepthStencilState;
+-  UINT StencilRef;
++  IMTLD3D11DepthStencilState* DepthStencilState = nullptr;
++  UINT StencilRef = 0;
+ 
+-  IMTLD3D11BlendState* BlendState;
+-  FLOAT BlendFactor[4];
++  IMTLD3D11BlendState* BlendState = nullptr;
++  FLOAT BlendFactor[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+ 
+   UINT SampleMask = 0xffffffff;
+ 
+@@ -162,9 +162,9 @@ struct D3D11RasterizerStageState {
+       {}};
+   D3D11_VIEWPORT
+   viewports[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE] = {{}};
+-  UINT NumScissorRects;
+-  UINT NumViewports;
+-  IMTLD3D11RasterizerState* RasterizerState;
++  UINT NumScissorRects = 0;
++  UINT NumViewports = 0;
++  IMTLD3D11RasterizerState* RasterizerState = nullptr;
+ };
+ 
+ template <typename T> class D3D11StagesState: public std::array<T, 6> {
+@@ -194,7 +194,6 @@ struct D3D11ContextState {
+   BOOL predicate_value = FALSE;
+ };
+ 
+-// TODO: implement it properly
+ class MTLD3D11DeviceContextState
+     : public MTLD3D11DeviceChild<ID3DDeviceContextState> {
+ 
+@@ -204,6 +203,8 @@ public:
+ 
+   ~MTLD3D11DeviceContextState() {}
+ 
++  D3D11ContextState &GetContextState() { return state_; }
++
+   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **ppvObject) {
+     if (ppvObject == nullptr)
+       return E_POINTER;
+@@ -223,6 +224,9 @@ public:
+ 
+     return E_NOINTERFACE;
+   }
++
++private:
++  D3D11ContextState state_{};
+ };
+ 
+ } // namespace dxmt
+\ No newline at end of file
+diff --git a/src/d3d11/d3d11_device.cpp b/src/d3d11/d3d11_device.cpp
+index 1b1b542..dd01486 100644
+--- a/src/d3d11/d3d11_device.cpp
++++ b/src/d3d11/d3d11_device.cpp
+@@ -766,11 +766,49 @@ public:
+       ID3DDeviceContextState **ppContextState) override {
+     InitReturnPtr(ppContextState);
+ 
+-    // TODO: validation
++    if (!pFeatureLevels || FeatureLevels == 0)
++      return E_INVALIDARG;
+ 
+-    if (ppContextState == nullptr) {
+-      return S_FALSE;
++    if (EmulatedInterface != __uuidof(ID3D10Device) &&
++        EmulatedInterface != __uuidof(ID3D10Device1) &&
++        EmulatedInterface != __uuidof(ID3D11Device) &&
++        EmulatedInterface != __uuidof(ID3D11Device1))
++      return E_INVALIDARG;
++
++    D3D_FEATURE_LEVEL max_level = GetFeatureLevel();
++    D3D_FEATURE_LEVEL chosen = D3D_FEATURE_LEVEL_9_1;
++    bool found = false;
++    for (UINT i = 0; i < FeatureLevels; i++) {
++      D3D_FEATURE_LEVEL level = pFeatureLevels[i];
++      switch (level) {
++      case D3D_FEATURE_LEVEL_9_1:
++      case D3D_FEATURE_LEVEL_9_2:
++      case D3D_FEATURE_LEVEL_9_3:
++      case D3D_FEATURE_LEVEL_10_0:
++      case D3D_FEATURE_LEVEL_10_1:
++      case D3D_FEATURE_LEVEL_11_0:
++      case D3D_FEATURE_LEVEL_11_1:
++        if (level <= max_level) {
++          chosen = level;
++          found = true;
++        }
++        break;
++      default:
++        break;
++      }
++      if (found)
++        break;
+     }
++
++    if (!found)
++      return E_INVALIDARG;
++
++    if (pChosenFeatureLevel)
++      *pChosenFeatureLevel = chosen;
++
++    if (ppContextState == nullptr)
++      return S_FALSE;
++
+     *ppContextState = ref(new MTLD3D11DeviceContextState(this));
+     return S_OK;
+   }
+diff --git a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
+index 7b9f6a2..10565b0 100644
+--- a/src/d3d11/d3d11_context_impl.cpp
++++ b/src/d3d11/d3d11_context_impl.cpp
+@@ -1959,7 +1959,7 @@ public:
+   void
+   STDMETHODCALLTYPE
+   SwapDeviceContextState(ID3DDeviceContextState *pState, ID3DDeviceContextState **ppPreviousState) override {
+-    UNIMPLEMENTED("SwapDeviceContextState");
++    InitReturnPtr(ppPreviousState);
+   }
+ 
+   void
+@@ -5638,6 +5638,16 @@ public:
+         });
+       }
+     }
++    for (const auto &[slot, entry] : state_.StreamOutput.Targets) {
++      EmitST([slot, offset = entry.Offset, buffer = entry.Buffer->buffer()](ArgumentEncodingContext &enc) mutable {
++        enc.bindStreamOutputBuffer(slot, offset, forward_rc(buffer), {});
++      });
++    }
++    if (state_.predicate) {
++      EmitST([](ArgumentEncodingContext &enc) {
++        enc.setCompatibilityFlag(FeatureCompatibility::UnsupportedPredication);
++      });
++    }
+   }
+ 
+   void ResetEncodingContextState() {
+diff --git a/src/d3d11/d3d11_context_def.cpp b/src/d3d11/d3d11_context_def.cpp
+index c3feb08..0e14c6f 100644
+--- a/src/d3d11/d3d11_context_def.cpp
++++ b/src/d3d11/d3d11_context_def.cpp
+@@ -398,6 +398,17 @@ public:
+     // nop
+   }
+ 
++  void
++  STDMETHODCALLTYPE
++  SwapDeviceContextState(ID3DDeviceContextState *pState, ID3DDeviceContextState **ppPreviousState) override {
++    InitReturnPtr(ppPreviousState);
++    static bool warned = false;
++    if (!warned) {
++      warned = true;
++      WARN("SwapDeviceContextState called on a deferred context");
++    }
++  }
++
+   void
+   STDMETHODCALLTYPE
+   ExecuteCommandList(ID3D11CommandList *pCommandList, BOOL RestoreContextState) override{
+diff --git a/src/d3d11/d3d11_context_imm.cpp b/src/d3d11/d3d11_context_imm.cpp
+index 4aee541..bdf6db6 100644
+--- a/src/d3d11/d3d11_context_imm.cpp
++++ b/src/d3d11/d3d11_context_imm.cpp
+@@ -630,6 +630,42 @@ public:
+     InvalidateCurrentPass(true);
+   }
+ 
++  void
++  STDMETHODCALLTYPE
++  SwapDeviceContextState(ID3DDeviceContextState *pState, ID3DDeviceContextState **ppPreviousState) override {
++    std::lock_guard<d3d11_device_mutex> lock(mutex);
++    InitReturnPtr(ppPreviousState);
++
++    if (!pState)
++      return;
++
++    Com<ID3D11Device> state_device;
++    pState->GetDevice(&state_device);
++    Com<ID3D11Device> own_device;
++    GetDevice(&own_device);
++    if (state_device.ptr() != own_device.ptr())
++      return;
++
++    auto *new_state = static_cast<MTLD3D11DeviceContextState *>(pState);
++    Com<MTLD3D11DeviceContextState> old_state = state_object_;
++    if (!old_state)
++      old_state = new MTLD3D11DeviceContextState(device);
++
++    if (ppPreviousState)
++      *ppPreviousState = old_state.ref();
++
++    state_object_ = new_state;
++
++    if (old_state == new_state)
++      return;
++
++    ResetEncodingContextState();
++    old_state->GetContextState() = std::move(state_);
++    state_ = std::move(new_state->GetContextState());
++    new_state->GetContextState() = {};
++    RestoreEncodingContextState();
++  }
++
+   void
+   STDMETHODCALLTYPE
+   ExecuteCommandList(ID3D11CommandList *pCommandList, BOOL RestoreContextState) override {
+@@ -793,6 +829,7 @@ private:
+   std::atomic<uint32_t> refcount = 0;
+   D3D11Multithread d3dmt_;
+   bool ignore_map_flag_no_wait_;
++  Com<MTLD3D11DeviceContextState> state_object_;
+ };
+ 
+ std::unique_ptr<MTLD3D11DeviceContextBase>

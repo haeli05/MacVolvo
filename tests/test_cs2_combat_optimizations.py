@@ -12,6 +12,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 PATCH = ROOT / "patches/dxmt-cs2-combat-optimizations.patch"
 UNIFIED_PATCH = ROOT / "patches/dxmt-unified-memory-and-encoder-perf.patch"
+SWAP_PATCH = ROOT / "patches/dxmt-swap-device-context-state.patch"
 DXMT_SRC = ROOT / "runtime/source/dxmt"
 
 
@@ -48,16 +49,31 @@ class CS2CombatOptimizations(unittest.TestCase):
         unified_digest = hashlib.sha256(UNIFIED_PATCH.read_bytes()).hexdigest()
         self.assertIn(unified_digest, (ROOT / "scripts/build_portable_dxmt.py").read_text())
 
+        swap_text = SWAP_PATCH.read_text()
+        for token in (
+            "SwapDeviceContextState called on a deferred context",
+            "GetContextState()",
+            "state_object_",
+            "move.bound.clearAll()",
+            "so_ = {{}}",
+            "EmulatedInterface != __uuidof(ID3D11Device1)",
+        ):
+            self.assertIn(token, swap_text)
+        self.assertIn("dxmt-swap-device-context-state.patch", (ROOT / "patches/README.md").read_text())
+        self.assertIn("dxmt-swap-device-context-state.patch", (ROOT / "scripts/build_portable_dxmt.py").read_text())
+        swap_digest = hashlib.sha256(SWAP_PATCH.read_bytes()).hexdigest()
+        self.assertIn(swap_digest, (ROOT / "scripts/build_portable_dxmt.py").read_text())
+
         if (DXMT_SRC / ".git").exists():
             subprocess.run(
-                ["git", "-C", str(DXMT_SRC), "apply", "--reverse", "--check", str(UNIFIED_PATCH)],
+                ["git", "-C", str(DXMT_SRC), "apply", "--reverse", "--check", str(SWAP_PATCH)],
                 check=True,
             )
             with tempfile.TemporaryDirectory() as tmp:
                 tdir = Path(tmp)
                 subprocess.run(["git", "init", "-q"], cwd=tdir, check=True)
                 touched = set()
-                for p in (UNIFIED_PATCH, PATCH):
+                for p in (SWAP_PATCH, UNIFIED_PATCH, PATCH):
                     for line in p.read_text().splitlines():
                         if line.startswith("+++ b/"):
                             touched.add(line[6:])
@@ -67,9 +83,11 @@ class CS2CombatOptimizations(unittest.TestCase):
                         dst = tdir / rel
                         dst.parent.mkdir(parents=True, exist_ok=True)
                         shutil.copy2(src, dst)
+                subprocess.run(["git", "apply", "--reverse", str(SWAP_PATCH)], cwd=tdir, check=True)
                 subprocess.run(["git", "apply", "--reverse", str(UNIFIED_PATCH)], cwd=tdir, check=True)
                 subprocess.run(["git", "apply", "--reverse", "--check", str(PATCH)], cwd=tdir, check=True)
                 subprocess.run(["git", "apply", str(UNIFIED_PATCH)], cwd=tdir, check=True)
+                subprocess.run(["git", "apply", str(SWAP_PATCH)], cwd=tdir, check=True)
 
     def test_pacing_mode3_gunfight_backoff_and_suballoc_slabs(self):
         harness = r"""
@@ -875,6 +893,225 @@ int main() {
         self.assertIn("if (!_logPath) return;", pipeline_cache_c)
         self.assertIn("dxgi.customVideoMemory = 7168", portable_steam_h)
         self.assertIn("dxgi.customVideoMemory = 10240", portable_steam_h)
+
+    def test_swap_device_context_state_and_binding_set_move(self):
+        dxmt_src = ROOT / "runtime/source/dxmt/src"
+        self.assertTrue((dxmt_src / "dxmt/dxmt_binding_set.hpp").is_file())
+        self.assertNotIn('UNIMPLEMENTED("SwapDeviceContextState")', (dxmt_src / "d3d11/d3d11_context_impl.cpp").read_text())
+        harness = r"""
+#include <array>
+#include <cassert>
+#include <cstdint>
+#include <cstdio>
+#include <memory>
+#include <utility>
+#include <vector>
+
+#include "dxmt_binding_set.hpp"
+
+struct SlotElem {
+  int id = 0;
+  int offset = 0;
+};
+
+template <> struct dxmt::redundant_binding_trait<SlotElem> {
+  static bool is_redundant(const SlotElem &l, const SlotElem &r) {
+    return l.id == r.id && l.offset == r.offset;
+  }
+};
+
+struct MiniContextState {
+  dxmt::BindingSet<SlotElem, 16> vbs;
+  int topology = 0;
+  int blend_ref = 0;
+};
+
+struct MiniDeviceStateObject {
+  int device_id;
+  MiniContextState state{};
+  explicit MiniDeviceStateObject(int dev) : device_id(dev) {}
+};
+
+struct MiniImmediateContext {
+  int device_id = 1;
+  MiniContextState state{};
+  std::shared_ptr<MiniDeviceStateObject> state_object;
+  int resets = 0;
+  int restores = 0;
+
+  void SwapDeviceContextState(std::shared_ptr<MiniDeviceStateObject> new_state,
+                              std::shared_ptr<MiniDeviceStateObject> *ppPreviousState) {
+    if (ppPreviousState) *ppPreviousState = nullptr;
+    if (!new_state || new_state->device_id != device_id)
+      return;
+    auto old_state = state_object;
+    if (!old_state)
+      old_state = std::make_shared<MiniDeviceStateObject>(device_id);
+    if (ppPreviousState)
+      *ppPreviousState = old_state;
+    state_object = new_state;
+    if (old_state == new_state)
+      return;
+    resets++;
+    old_state->state = std::move(state);
+    state = std::move(new_state->state);
+    new_state->state = {};
+    restores++;
+  }
+};
+
+struct MiniDeferredContext {
+  int warn_count = 0;
+  bool warned = false;
+  void SwapDeviceContextState(std::shared_ptr<MiniDeviceStateObject>,
+                              std::shared_ptr<MiniDeviceStateObject> *ppPreviousState) {
+    if (ppPreviousState) *ppPreviousState = nullptr;
+    if (!warned) {
+      warned = true;
+      warn_count++;
+    }
+  }
+};
+
+enum FeatureLevel : uint32_t {
+  FL_9_1 = 0x9100, FL_9_2 = 0x9200, FL_9_3 = 0x9300,
+  FL_10_0 = 0xa000, FL_10_1 = 0xa100, FL_11_0 = 0xb000, FL_11_1 = 0xb100,
+  FL_12_0 = 0xc000, FL_BAD = 0xdead
+};
+
+static int select_feature_level(const FeatureLevel *levels, size_t count, FeatureLevel max_level, FeatureLevel *chosen_out) {
+  if (!levels || count == 0) return -1;
+  FeatureLevel chosen = FL_9_1;
+  bool found = false;
+  for (size_t i = 0; i < count; i++) {
+    FeatureLevel lvl = levels[i];
+    switch (lvl) {
+    case FL_9_1: case FL_9_2: case FL_9_3:
+    case FL_10_0: case FL_10_1: case FL_11_0: case FL_11_1:
+      if (lvl <= max_level) { chosen = lvl; found = true; }
+      break;
+    default:
+      break;
+    }
+    if (found) break;
+  }
+  if (!found) return -1;
+  if (chosen_out) *chosen_out = chosen;
+  return 0;
+}
+
+int main() {
+  // 1. Real dxmt::BindingSet move constructor, move assignment, and self-move safety.
+  {
+    dxmt::BindingSet<SlotElem, 16> a;
+    bool repl = false;
+    a.bind(2, SlotElem{42, 16}, repl, true);
+    assert(repl && a.test_bound(2) && a.test_dirty(2) && a.any_hazard());
+    a.clear_dirty();
+    assert(!a.any_dirty());
+
+    dxmt::BindingSet<SlotElem, 16> b(std::move(a));
+    assert(b.test_bound(2) && b.test_dirty(2) && b.any_hazard() && b[2].id == 42);
+    assert(!a.any_bound() && !a.any_dirty() && !a.any_hazard());
+
+    dxmt::BindingSet<SlotElem, 16> c;
+    c = std::move(b);
+    assert(c.test_bound(2) && c.test_dirty(2) && c.any_hazard() && c[2].id == 42);
+    assert(!b.any_bound() && !b.any_dirty() && !b.any_hazard());
+
+    auto *self_ptr = &c;
+    c = std::move(*self_ptr);
+    assert(c.test_bound(2) && c[2].id == 42);
+  }
+
+  // 2. Immediate context SwapDeviceContextState: swap to overlay state, restore game state, self-swap, null/foreign guards.
+  {
+    MiniImmediateContext ctx;
+    bool repl = false;
+    ctx.state.vbs.bind(0, SlotElem{100, 32}, repl, true);
+    ctx.state.topology = 4;
+
+    auto overlay_state = std::make_shared<MiniDeviceStateObject>(1);
+    std::shared_ptr<MiniDeviceStateObject> saved_game_state;
+
+    // Null pState is a safe no-op and zeroes ppPreviousState.
+    saved_game_state = overlay_state;
+    ctx.SwapDeviceContextState(nullptr, &saved_game_state);
+    assert(saved_game_state == nullptr && ctx.resets == 0 && ctx.state.topology == 4);
+
+    // Foreign-device state is rejected safely.
+    auto foreign_state = std::make_shared<MiniDeviceStateObject>(2);
+    ctx.SwapDeviceContextState(foreign_state, &saved_game_state);
+    assert(saved_game_state == nullptr && ctx.resets == 0 && ctx.state.topology == 4);
+
+    // Swap into fresh overlay state.
+    ctx.SwapDeviceContextState(overlay_state, &saved_game_state);
+    assert(saved_game_state != nullptr && saved_game_state != overlay_state);
+    assert(ctx.resets == 1 && ctx.restores == 1);
+    assert(ctx.state.topology == 0 && !ctx.state.vbs.any_bound());
+    assert(saved_game_state->state.topology == 4 && saved_game_state->state.vbs.test_bound(0));
+
+    // Overlay mutates its own bindings.
+    ctx.state.vbs.bind(1, SlotElem{200, 64}, repl, false);
+    ctx.state.topology = 5;
+
+    // Self-swap returns same object without resetting/restoring.
+    std::shared_ptr<MiniDeviceStateObject> prev_same;
+    ctx.SwapDeviceContextState(overlay_state, &prev_same);
+    assert(prev_same == overlay_state && ctx.resets == 1 && ctx.restores == 1 && ctx.state.topology == 5);
+
+    // Restore original game state.
+    std::shared_ptr<MiniDeviceStateObject> returned_overlay;
+    ctx.SwapDeviceContextState(saved_game_state, &returned_overlay);
+    assert(returned_overlay == overlay_state && ctx.resets == 2 && ctx.restores == 2);
+    assert(ctx.state.topology == 4 && ctx.state.vbs.test_bound(0) && ctx.state.vbs[0].id == 100);
+    assert(!ctx.state.vbs.test_bound(1));
+    assert(overlay_state->state.topology == 5 && overlay_state->state.vbs.test_bound(1));
+  }
+
+  // 3. Deferred context SwapDeviceContextState: no-op, zeroes output, warns once.
+  {
+    MiniDeferredContext def;
+    auto dummy = std::make_shared<MiniDeviceStateObject>(1);
+    auto out = dummy;
+    def.SwapDeviceContextState(dummy, &out);
+    assert(out == nullptr && def.warn_count == 1);
+    def.SwapDeviceContextState(dummy, &out);
+    assert(out == nullptr && def.warn_count == 1);
+  }
+
+  // 4. CreateDeviceContextState feature-level selection.
+  {
+    FeatureLevel chosen = FL_9_1;
+    assert(select_feature_level(nullptr, 1, FL_11_1, &chosen) == -1);
+    const FeatureLevel empty_arr[] = {FL_11_1};
+    assert(select_feature_level(empty_arr, 0, FL_11_1, &chosen) == -1);
+    const FeatureLevel unsupported[] = {FL_12_0, FL_BAD};
+    assert(select_feature_level(unsupported, 2, FL_11_1, &chosen) == -1);
+    const FeatureLevel mixed[] = {FL_12_0, FL_11_1, FL_11_0};
+    assert(select_feature_level(mixed, 3, FL_11_0, &chosen) == 0 && chosen == FL_11_0);
+    assert(select_feature_level(mixed, 3, FL_11_1, &chosen) == 0 && chosen == FL_11_1);
+  }
+
+  puts("ok");
+  return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "swap_ctx_state_checks.cpp"
+            exe = Path(tmp) / "swap_ctx_state_checks"
+            src.write_text(harness)
+            subprocess.run(
+                [
+                    "/usr/bin/clang++", "-std=c++20", "-O2", "-Wall", "-Wextra", "-Werror",
+                    f"-I{dxmt_src / 'dxmt'}",
+                    f"-I{dxmt_src / 'util'}",
+                    str(src),
+                    "-o", str(exe),
+                ],
+                check=True,
+            )
+            self.assertEqual(subprocess.check_output([str(exe)], text=True).strip(), "ok")
 
 
 if __name__ == "__main__":
