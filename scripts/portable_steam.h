@@ -442,9 +442,11 @@ static NSString *gamesProfile(NSString *profile, NSDictionary *gameOptions) {
     NSRange next=[body rangeOfString:@"\n["];
     if(next.location!=NSNotFound)body=[body substringToIndex:next.location+1];
     unsigned long long ram=mvPhysicalMemoryBytes();
+    NSUInteger cores=NSProcessInfo.processInfo.activeProcessorCount;
     BOOL mem8GB=(ram>0 && ram<=(9ULL<<30));
     BOOL mem12GB=(ram>(9ULL<<30) && ram<=(13ULL<<30));
     BOOL mem16GB=(ram>0 && ram<=(17ULL<<30));
+    BOOL backgroundShaderPriority=(mem8GB || mem12GB || cores<=8);
     NSString *customVRAMLine=nil;
     if(mem8GB)customVRAMLine=@"dxgi.customVideoMemory = 2560";
     else if(mem12GB)customVRAMLine=@"dxgi.customVideoMemory = 4096";
@@ -463,7 +465,7 @@ static NSString *gamesProfile(NSString *profile, NSDictionary *gameOptions) {
             else if([key isEqual:@"dxgi.presentPacing"])
                 lines[j]=@"dxgi.presentPacing = False";
             else if([key isEqual:@"d3d11.shaderCompilerThreads"]) {
-                NSUInteger cores=NSProcessInfo.processInfo.activeProcessorCount,workers=8;
+                NSUInteger workers=8;
                 if([game->key isEqual:@"cs2"]) {
                     workers=cores/2<4 ? 4 : (cores/2>8 ? 8 : cores/2);
                 } else if([game->key isEqual:@"deadlock"]) {
@@ -477,7 +479,9 @@ static NSString *gamesProfile(NSString *profile, NSDictionary *gameOptions) {
             }
         }
         NSUInteger insertAt=(lines.count && ![lines.lastObject length]) ? lines.count-1 : lines.count;
-        [lines insertObject:@"d3d11.shaderCompilerBackgroundPriority = True" atIndex:insertAt++];
+        [lines insertObject:(backgroundShaderPriority
+            ? @"d3d11.shaderCompilerBackgroundPriority = True"
+            : @"d3d11.shaderCompilerBackgroundPriority = False") atIndex:insertAt++];
         if(customVRAMLine)[lines insertObject:customVRAMLine atIndex:insertAt];
         [out appendFormat:@"[%@]%@\n",game->exe,[lines componentsJoinedByString:@"\n"]];
     }

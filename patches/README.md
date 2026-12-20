@@ -283,6 +283,24 @@ on frame 1 in Deadlock and CS2:
   initial state allocation, self-swap fast path, and `ResetEncodingContextState()` / state swap /
   `RestoreEncodingContextState()`) and logs a one-time warning no-op on `MTLD3D11DeferredContext`.
 
+`dxmt-residency-and-freeze-fixes.patch` eliminates macOS IOGPU residency-set kernel faults,
+late-game pool thrashing, nil-drawable hazards, and shader archive exhaustion:
+- Makes queue-level `MTLResidencySet` opt-in (`DXMT_RESIDENCY_SET=1`) in `dxmt_command_queue.cpp`
+  so macOS 27's `IOGPUCommandDescriptor::prepare` no longer faults on concurrent residency-set
+  commits (`0` faults via per-encoder `useResource` vs. `512k+` faults per match).
+- Relaxes `DynamicBuffer`, `DynamicLinearTexture`, and `StagingResource` idle pool eviction from
+  `30` to `180` coherent chunks (`dxmt_dynamic.cpp`, `dxmt_staging.cpp`) and relaxes
+  `RingBumpState` burst/lifetime trimming (`burst_excess` `4 -> 32`, `kStagingBlockLifetime`
+  `24 -> 64`, `kStagingIdleReleaseLifetime` `90 -> 180` in `dxmt_ring_bump_allocator.hpp`) while
+  preserving `8 MB` staging blocks for low-RAM Macs.
+- Guards `Presenter::encodeCommands` and `ArgumentEncodingContext::flushCommands` against `nil`
+  `nextDrawable` / null drawable textures (bridging `fence_wait` -> `fence_update` through a
+  lightweight blit pass when needed so GPU fences never deadlock), and adds rate-limited `WARN`
+  diagnostics when `nextDrawable` stalls `>= 250 ms` or `waitUntilCompleted` stalls `>= 1000 ms`.
+- Raises `DXMTPipelineCache` `ArchiveByteLimit` from `128 MB` to `256 MB` and `DiskByteLimit` from
+  `512 MB` to `768 MB` in `src/winemetal/unix/pipeline_cache.c` so large late-game shader sets
+  continue archiving instead of hitting the `128 MB` cap.
+
 ## Wine
 
 These apply to the `sources/wine` subtree of the
@@ -382,6 +400,18 @@ patches above:
   no longer crashes the game when it takes a screenshot. No pixels are read;
   without the variable the call fails as before.
 `WINEMAC_INPUT_STATS` writes an input report (off unless set).
+
+`wine-winemac-fullscreen-drag.patch` applies to `dlls/winemac.drv` right after
+`wine-winemac-activation.patch` and eliminates 1.7–8.05 s fullscreen mouse-drag freezes:
+- Returns `NO` from `allowsMovingWithMaximized:` and overrides `performWindowDragWithEvent:` on
+  `WineWindow` when fullscreen, transitioning fullscreen, or running an active v1 fixed canvas.
+- Explicitly sets `movable = NO` and `movableByWindowBackground = NO` in `macdrv_v1_canvas_layout`
+  and on fullscreen entry in `macdrv_v1_canvas_transition`, restoring via `adjustFeaturesForState`
+  on exit/restore.
+- Consumes mouse button and drag events on already-active, already-key fullscreen `WineWindow`s
+  inside `WineApplicationController -handleEvent:` so AppKit's `[NSWindow sendEvent:]` never invokes
+  `PackagesDragWindowRelativeToMouse` during left-clicks or combat sprays, and guards the
+  `NSWindowWillStartDraggingNotification` observer against fullscreen/immovable windows.
 
 `wine-nsiproxy-iflist-cache.patch`: caches macOS `sysctl(NET_RT_IFLIST, 0)` and
 `if_list` refreshes for 1 second (`WINE_UNCACHED_IFINFO=1` opts out) in

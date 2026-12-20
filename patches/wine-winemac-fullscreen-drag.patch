@@ -1,0 +1,143 @@
+diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
+index 0476952..588b877 100644
+--- a/dlls/winemac.drv/cocoa_app.m
++++ b/dlls/winemac.drv/cocoa_app.m
+@@ -2699,6 +2699,16 @@ - (BOOL) handleEvent:(NSEvent*)anEvent
+ 
+             [self handleMouseMove:anEvent];
+             ret = mouseCaptureWindow && ![windowsBeingDragged count];
++            if (!ret && ![windowsBeingDragged count] && type != NSEventTypeMouseMoved && [NSApp isActive])
++            {
++                NSWindow *evWindow = [anEvent window];
++                if ([evWindow isKindOfClass:[WineWindow class]] && [evWindow isKeyWindow])
++                {
++                    WineWindow *evWin = (WineWindow *)evWindow;
++                    if (([evWin styleMask] & NSWindowStyleMaskFullScreen) || macdrv_v1_canvas_active(evWin))
++                        ret = TRUE;
++                }
++            }
+             if (macdrv_input_stats_on)
+             {
+                 cocoa_stats.mac_moves++;
+@@ -2713,6 +2723,22 @@ - (BOOL) handleEvent:(NSEvent*)anEvent
+         {
+             [self handleMouseButton:anEvent];
+             ret = mouseCaptureWindow && ![windowsBeingDragged count];
++            if (!ret && ![windowsBeingDragged count] && [NSApp isActive])
++            {
++                NSWindow *evWindow = [anEvent window];
++                if ([evWindow isKindOfClass:[WineWindow class]] && [evWindow isKeyWindow])
++                {
++                    WineWindow *evWin = (WineWindow *)evWindow;
++                    if (([evWin styleMask] & NSWindowStyleMaskFullScreen) || macdrv_v1_canvas_active(evWin))
++                    {
++                        BOOL isDown = (type == NSEventTypeLeftMouseDown ||
++                                       type == NSEventTypeRightMouseDown ||
++                                       type == NSEventTypeOtherMouseDown);
++                        if (!isDown || NSPointInRect([anEvent locationInWindow], [evWin.contentView frame]))
++                            ret = TRUE;
++                    }
++                }
++            }
+         }
+         else if (type == NSEventTypeScrollWheel)
+         {
+@@ -2824,7 +2850,14 @@ - (void) setupObservations
+                     usingBlock:^(NSNotification *note){
+             NSWindow* window = [note object];
+             if ([window isKindOfClass:[WineWindow class]])
++            {
++                if (([window styleMask] & NSWindowStyleMaskFullScreen) ||
++                    [(WineWindow *)window isFullscreen] ||
++                    macdrv_v1_canvas_active((WineWindow *)window) ||
++                    ![window isMovable])
++                    return;
+                 [self handleWindowDrag:(WineWindow *)window begin:YES];
++            }
+         }];
+ 
+         // Mouselook follows the key window.
+diff --git a/dlls/winemac.drv/cocoa_v1.m b/dlls/winemac.drv/cocoa_v1.m
+index 762775a..4561f52 100644
+--- a/dlls/winemac.drv/cocoa_v1.m
++++ b/dlls/winemac.drv/cocoa_v1.m
+@@ -338,6 +338,8 @@ void macdrv_v1_canvas_layout(WineWindow *window) {
+     [state->client setAutoresizingMask:NSViewNotSizable];
+     [state->client setFrame:NSMakeRect(0, 0, logical.width, logical.height)];
+     [window setBackgroundColor:NSColor.blackColor];
++    [window setMovable:NO];
++    [window setMovableByWindowBackground:NO];
+     [root setNeedsDisplay:YES]; // its Win32 surface stays out of the bars (updateLayer)
+     updateLayers(window, state);
+     state->layingOut = NO;
+@@ -363,6 +365,7 @@ void macdrv_v1_canvas_restore(WineWindow *window) {
+     [state->client setAutoresizingMask:state->savedAutoresizing];
+     [window.contentView setNeedsDisplay:YES]; // draw the Win32 surface again
+     updateLayers(window, state);
++    [window adjustFeaturesForState];
+ }
+ 
+ void macdrv_v1_canvas_transition(WineWindow *window, BOOL entering) {
+@@ -378,8 +381,11 @@ void macdrv_v1_canvas_transition(WineWindow *window, BOOL entering) {
+         state->savedBackground = [window.backgroundColor retain];
+     }
+     state->active = entering;
+-    if (entering) macdrv_v1_canvas_layout(window);
+-    else {
++    if (entering) {
++        [window setMovable:NO];
++        [window setMovableByWindowBackground:NO];
++        macdrv_v1_canvas_layout(window);
++    } else {
+         overlayDetach(window, state);
+         NSRect contentFrame = window.contentView.frame;
+         [window.contentView setBounds:NSMakeRect(0, 0, contentFrame.size.width, contentFrame.size.height)];
+@@ -387,6 +393,7 @@ void macdrv_v1_canvas_transition(WineWindow *window, BOOL entering) {
+         [state->client setAutoresizingMask:state->savedAutoresizing];
+         [window setBackgroundColor:state->savedBackground];
+         [window.contentView setNeedsDisplay:YES];
++        [window adjustFeaturesForState];
+     }
+     record(window, entering ? "enter_fullscreen" : "exit_fullscreen");
+ }
+diff --git a/dlls/winemac.drv/cocoa_window.h b/dlls/winemac.drv/cocoa_window.h
+index b4520d0..736ede2 100644
+--- a/dlls/winemac.drv/cocoa_window.h
++++ b/dlls/winemac.drv/cocoa_window.h
+@@ -104,6 +104,7 @@ @interface WineWindow : NSPanel <NSWindowDelegate>
+ @property (readonly, nonatomic) BOOL presentsVisibleContent;
+ 
+     - (NSInteger) minimumLevelForActive:(BOOL)active;
++    - (void) adjustFeaturesForState;
+     - (void) updateFullscreen;
+ 
+     - (void) postKeyEvent:(NSEvent *)theEvent;
+diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
+index 1998259..593fb47 100644
+--- a/dlls/winemac.drv/cocoa_window.m
++++ b/dlls/winemac.drv/cocoa_window.m
+@@ -1125,6 +1125,9 @@ - (BOOL) preventResizing
+ 
+     - (BOOL) allowsMovingWithMaximized:(BOOL)inMaximized
+     {
++        if (([self styleMask] & NSWindowStyleMaskFullScreen) || fullscreen ||
++            enteringFullScreen || exitingFullScreen || macdrv_v1_canvas_active(self))
++            return NO;
+         if (allow_immovable_windows && (disabled || inMaximized))
+             return NO;
+         else if (cursor_clipping_locks_windows && [[WineApplicationController sharedController] clippingCursor])
+@@ -1133,6 +1136,14 @@ - (BOOL) allowsMovingWithMaximized:(BOOL)inMaximized
+             return YES;
+     }
+ 
++    - (void) performWindowDragWithEvent:(NSEvent *)event
++    {
++        if (![self isMovable] || ([self styleMask] & NSWindowStyleMaskFullScreen) ||
++            fullscreen || enteringFullScreen || exitingFullScreen || macdrv_v1_canvas_active(self))
++            return;
++        [super performWindowDragWithEvent:event];
++    }
++
+     - (void) adjustFeaturesForState
+     {
+         NSUInteger style = [self styleMask];

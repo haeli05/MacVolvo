@@ -5,7 +5,7 @@
 A Mac launcher built on [Recall](https://github.com/AsherJN/recall).
 Install Steam, choose your game, and play through Wine and DXMT.
 
-## [⬇ MacVolvo v1.7 · DXMT](https://github.com/haeli05/MacVolvo/releases/download/v1.7/MacVolvo-1.7.dmg)
+## [⬇ MacVolvo v1.7.1 · DXMT](https://github.com/haeli05/MacVolvo/releases/download/v1.7.1/MacVolvo-1.7.1.dmg)
 
 Developer ID signed, Apple notarized and stapled.
 
@@ -14,17 +14,8 @@ Developer ID signed, Apple notarized and stapled.
 [Report a bug](https://github.com/haeli05/MacVolvo/issues) ·
 [Sponsor on GitHub](https://github.com/sponsors/haeli05)
 
-> **v1.7.** 8 GB & 16 GB unified-memory overhaul, Deadlock 6v6 teamfight audio fix,
-> Steam Overlay `SwapDeviceContextState` crash fix (Steam build `1797451042+`), and clean
-> Quit shutdown: cuts DXMT multi-frame buffer & upload-pool overhead by **63%**, adds
-> dedicated `2.5 GB` / `4 GB` / `5 GB` VRAM & PSO tiers for 8 GB, 12 GB, and 16 GB Macs
-> (fixing post-v1.3 `11+ GB` CS2 RAM usage), aligns CoreAudio/WASAPI with `SDL3.dll`'s
-> `1024`-frame buffer plus Mach real-time `avrt.dll` `"Pro Audio"` scheduling and lock-free
-> `128`-frame crossfades, implements `ID3D11DeviceContext1::SwapDeviceContextState` in DXMT
-> so Deadlock and CS2 boot cleanly under Steam Overlay, stops Wine/Steam cleanly on `Cmd+Q`,
-> and includes `v1.6`'s Fraunces UI redesign, full-width hover game bands, flat geometric
-> icon, and APFS purgeable free-space fix for Steam installs.
-> Read the [release notes](docs/releases/v1.7.md) before downloading.
+> **v1.7.1.** Fixes late-game Deadlock **5–8 second freezes**, eliminates **512k+ macOS 27 IOGPU kernel faults/match**, raises the Metal shader archive cap to **256 MB**, and restores normal-priority shader compilation on `>8`-core, `>12 GB` Macs — plus everything in `v1.7` (8 GB & 16 GB unified-memory overhaul cutting DXMT buffer overhead by **63%**, Deadlock 6v6 teamfight audio fix, Steam Overlay `SwapDeviceContextState` crash fix for Steam build `1797451042+`, clean `Cmd+Q` shutdown, and `v1.6`'s Fraunces UI redesign and APFS free-space fix).
+> Read the [release notes](docs/releases/v1.7.1.md) before downloading.
 >
 > **Support MacVolvo:** [GitHub Sponsors](https://github.com/sponsors/haeli05) · ETH / EVM tokens: `0xF9E02474ae3A1615Aa64B4Ce6B1e9fdA0196358e`
 
@@ -44,8 +35,8 @@ Deadlock benchmarks.
 - **Rosetta** translates the games' Intel code to Apple Silicon.
 - **DXMT** translates the games' Direct3D 11 graphics to Metal, tuned for Apple Silicon
   unified memory (`MTLStorageModeShared` direct uploads, RAM-tiered `16–64 KB` rename slabs,
-  lossless texture compression, single-thunk pass encoding, `MTLResidencySet`, and GPU-completion
-  waitable swapchains).
+  lossless texture compression, single-thunk pass encoding, per-encoder `useResource` residency
+  with opt-in `MTLResidencySet`, and GPU-completion waitable swapchains).
 - **Raw mouse input** reads the mouse directly via `GCMouse`, up to 2,000 times a second
   with zero timer holdoff, instead of waiting on macOS's pointer.
 - **Game Mode**: each game launches through its own `GameMode.app` bundle so macOS grants
@@ -94,7 +85,7 @@ an account you're prepared to take that risk with.
   display before changing in-game video settings.
 - **Steam store/profile flicker:** pages may flicker briefly while loading.
 
-See [v1.7 release notes](docs/releases/v1.7.md) (and [v1.6](docs/releases/v1.6.md) / [v1.5](docs/releases/v1.5.md)) for the current validation limits.
+See [v1.7.1 release notes](docs/releases/v1.7.1.md) (and [v1.7](docs/releases/v1.7.md) / [v1.6](docs/releases/v1.6.md) / [v1.5](docs/releases/v1.5.md)) for the current validation limits.
 
 ## Building from source
 

@@ -85,6 +85,13 @@ def build(work,tools,jobs,signing=SIGNING):
     check=subprocess.run(['git','apply','--check',str(swap_ctx_state)],cwd=source,capture_output=True)
     if check.returncode==0:run('git','apply',swap_ctx_state,cwd=source)
     else:run('git','apply','--reverse','--check',swap_ctx_state,cwd=source)
+    # Late-game freeze & IOGPU residency-set fixes: opt-in MTLResidencySet, relaxed pool eviction,
+    # nil-drawable & fence-bridge guard, slow-stall warnings, and 256 MB / 768 MB pipeline archive caps.
+    residency_freeze=ROOT/'patches/dxmt-residency-and-freeze-fixes.patch'
+    if hashlib.sha256(residency_freeze.read_bytes()).hexdigest()!='1fba4ed19fdc3e4c6befbbcdc0281dda0318c7926f93ccbda49276d2e5ef5dba':raise ValueError('Residency & freeze fixes patch changed')
+    check=subprocess.run(['git','apply','--check',str(residency_freeze)],cwd=source,capture_output=True)
+    if check.returncode==0:run('git','apply',residency_freeze,cwd=source)
+    else:run('git','apply','--reverse','--check',residency_freeze,cwd=source)
     wrapper=source/'portable_metal.py'
     shutil.copy2(ROOT/'scripts/portable_metal.py',wrapper);wrapper.chmod(0o755)
     env=os.environ.copy();env.pop('DESTDIR',None)
@@ -110,6 +117,7 @@ def build(work,tools,jobs,signing=SIGNING):
         'metalfx_patch_sha256':hashlib.sha256(metalfx.read_bytes()).hexdigest(),'nvapi':NVAPI,
         'unified_perf_patch_sha256':hashlib.sha256(unified_perf.read_bytes()).hexdigest(),
         'swap_context_state_patch_sha256':hashlib.sha256(swap_ctx_state.read_bytes()).hexdigest(),
+        'residency_freeze_fixes_patch_sha256':hashlib.sha256(residency_freeze.read_bytes()).hexdigest(),
         'nvngx_certificate_sha256':hashlib.sha256((signing/sign_pe.LEAF).read_bytes()).hexdigest(),
         'portable_metal_patch_sha256':hashlib.sha256(portable_patch.read_bytes()).hexdigest(),
         'portable_metal_wrapper_sha256':hashlib.sha256(wrapper.read_bytes()).hexdigest(),

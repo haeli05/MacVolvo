@@ -13,7 +13,10 @@ ROOT = Path(__file__).resolve().parents[1]
 PATCH = ROOT / "patches/dxmt-cs2-combat-optimizations.patch"
 UNIFIED_PATCH = ROOT / "patches/dxmt-unified-memory-and-encoder-perf.patch"
 SWAP_PATCH = ROOT / "patches/dxmt-swap-device-context-state.patch"
+RESIDENCY_FREEZE_PATCH = ROOT / "patches/dxmt-residency-and-freeze-fixes.patch"
+WINEMAC_DRAG_PATCH = ROOT / "patches/wine-winemac-fullscreen-drag.patch"
 DXMT_SRC = ROOT / "runtime/source/dxmt"
+WINE_SRC = ROOT / "runtime/source/cx26/sources/wine"
 
 
 class CS2CombatOptimizations(unittest.TestCase):
@@ -64,16 +67,31 @@ class CS2CombatOptimizations(unittest.TestCase):
         swap_digest = hashlib.sha256(SWAP_PATCH.read_bytes()).hexdigest()
         self.assertIn(swap_digest, (ROOT / "scripts/build_portable_dxmt.py").read_text())
 
+        residency_text = RESIDENCY_FREEZE_PATCH.read_text()
+        for token in (
+            'DXMT_RESIDENCY_SET") != "1"',
+            "Presenter: nextDrawable stalled ",
+            "CommandQueue: GPU waitUntilCompleted stalled ",
+            "ArchiveByteLimit = 256u * 1024u * 1024u",
+            "DiskByteLimit = 768u * 1024u * 1024u",
+            "> 180)",
+        ):
+            self.assertIn(token, residency_text)
+        self.assertIn("dxmt-residency-and-freeze-fixes.patch", (ROOT / "patches/README.md").read_text())
+        self.assertIn("dxmt-residency-and-freeze-fixes.patch", (ROOT / "scripts/build_portable_dxmt.py").read_text())
+        residency_digest = hashlib.sha256(RESIDENCY_FREEZE_PATCH.read_bytes()).hexdigest()
+        self.assertIn(residency_digest, (ROOT / "scripts/build_portable_dxmt.py").read_text())
+
         if (DXMT_SRC / ".git").exists():
             subprocess.run(
-                ["git", "-C", str(DXMT_SRC), "apply", "--reverse", "--check", str(SWAP_PATCH)],
+                ["git", "-C", str(DXMT_SRC), "apply", "--reverse", "--check", str(RESIDENCY_FREEZE_PATCH)],
                 check=True,
             )
             with tempfile.TemporaryDirectory() as tmp:
                 tdir = Path(tmp)
                 subprocess.run(["git", "init", "-q"], cwd=tdir, check=True)
                 touched = set()
-                for p in (SWAP_PATCH, UNIFIED_PATCH, PATCH):
+                for p in (RESIDENCY_FREEZE_PATCH, SWAP_PATCH, UNIFIED_PATCH, PATCH):
                     for line in p.read_text().splitlines():
                         if line.startswith("+++ b/"):
                             touched.add(line[6:])
@@ -83,11 +101,45 @@ class CS2CombatOptimizations(unittest.TestCase):
                         dst = tdir / rel
                         dst.parent.mkdir(parents=True, exist_ok=True)
                         shutil.copy2(src, dst)
+                subprocess.run(["git", "apply", "--reverse", str(RESIDENCY_FREEZE_PATCH)], cwd=tdir, check=True)
                 subprocess.run(["git", "apply", "--reverse", str(SWAP_PATCH)], cwd=tdir, check=True)
                 subprocess.run(["git", "apply", "--reverse", str(UNIFIED_PATCH)], cwd=tdir, check=True)
                 subprocess.run(["git", "apply", "--reverse", "--check", str(PATCH)], cwd=tdir, check=True)
                 subprocess.run(["git", "apply", str(UNIFIED_PATCH)], cwd=tdir, check=True)
                 subprocess.run(["git", "apply", str(SWAP_PATCH)], cwd=tdir, check=True)
+                subprocess.run(["git", "apply", str(RESIDENCY_FREEZE_PATCH)], cwd=tdir, check=True)
+
+    def test_winemac_fullscreen_drag_patch_pinned_and_applies(self):
+        text = WINEMAC_DRAG_PATCH.read_text()
+        for token in (
+            "performWindowDragWithEvent:",
+            "macdrv_v1_canvas_active(self)",
+            "[window setMovable:NO];",
+            "[window setMovableByWindowBackground:NO];",
+            "[window adjustFeaturesForState];",
+            "![window isMovable]",
+        ):
+            self.assertIn(token, text)
+        self.assertIn("wine-winemac-fullscreen-drag.patch", (ROOT / "patches/README.md").read_text())
+        runtime_py = (ROOT / "scripts/build_portable_runtime.py").read_text()
+        self.assertIn("wine-winemac-fullscreen-drag.patch", runtime_py)
+        digest = hashlib.sha256(WINEMAC_DRAG_PATCH.read_bytes()).hexdigest()
+        self.assertIn(digest, runtime_py)
+
+        if (WINE_SRC / "dlls/winemac.drv").is_dir():
+            with tempfile.TemporaryDirectory() as tmp:
+                tdir = Path(tmp)
+                shutil.copytree(WINE_SRC / "dlls/winemac.drv", tdir / "dlls/winemac.drv")
+                subprocess.run(["git", "init", "-q"], cwd=tdir, check=True)
+                for p in (
+                    ROOT / "patches/wine-v1-canvas.patch",
+                    ROOT / "patches/wine-mouselook.patch",
+                    ROOT / "patches/wine-winemac-activation.patch",
+                    WINEMAC_DRAG_PATCH,
+                ):
+                    subprocess.run(["git", "apply", "--check", str(p)], cwd=tdir, check=True)
+                    subprocess.run(["git", "apply", str(p)], cwd=tdir, check=True)
+                subprocess.run(["git", "apply", "--reverse", "--check", str(WINEMAC_DRAG_PATCH)], cwd=tdir, check=True)
 
     def test_pacing_mode3_gunfight_backoff_and_suballoc_slabs(self):
         harness = r"""

@@ -1,6 +1,6 @@
 // Offline release notes, also available from Help.
 enum WhatsNew {
-    static let version="1.7"
+    static let version="1.7.1"
     static let announcement="We have been banned on r/macgaming! Crossover mods hates us for giving this away for free while their $100/y bloatware can't shoot without lag. Share with your friends"
     static let items:[(symbol:String, title:String, detail:String)]=[
         ("memorychip.fill","8 GB & 16 GB RAM overhaul (-63% buffer overhead)",
@@ -11,5 +11,7 @@ enum WhatsNew {
          "Quitting MacVolvo (Cmd+Q or menu Quit) now cleanly stops background Wine, Steam, and wineserver processes before exiting so nothing lingers in the Dock or Activity Monitor, while retaining v1.6's Fraunces redesign, flat icon, and APFS free-space fix."),
         ("checkmark.shield.fill","Steam Overlay crash fix (build 1797451042+)",
          "Implements ID3D11DeviceContext1::SwapDeviceContextState in DXMT so Deadlock and CS2 boot cleanly under Steam Client build 1797451042+ instead of aborting on frame 1 when Steam's overlay swaps device context state."),
+        ("bolt.shield.fill","Late-game Deadlock freeze & GPU fault fix",
+         "Eliminates 2–8 s fullscreen click-drag freezes in winemac.drv, disables buggy macOS 27 MTLResidencySet commits (cutting 512k+ IOGPU kernel faults/match to 0), raises the Metal shader archive cap to 256 MB, and restores normal-priority shader compilation on >8-core, >12 GB Macs."),
     ]
 }

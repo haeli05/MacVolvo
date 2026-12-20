@@ -168,8 +168,11 @@ int main(int argc, const char *argv[]) { @autoreleasepool {
         self.assertIn("dxgi.fullscreenCanvasWidth = 2560", deadlock)
         self.assertIn("dxgi.fullscreenCanvasHeight = 1600", deadlock)
         self.assertEqual(out.count("d3d11.preferredMaxFrameRate = 0"), 2)
+        expected_bg = "True" if (mem_8gb or mem_12gb or cores <= 8) else "False"
+        self.assertIn(f"d3d11.shaderCompilerBackgroundPriority = {expected_bg}", cs2)
+        self.assertIn(f"d3d11.shaderCompilerBackgroundPriority = {expected_bg}", deadlock)
 
-        # Verify 8 GB Mac profile protects unified memory (2.5 GB VRAM budget, 2 shader compiler threads).
+        # Verify 8 GB Mac profile protects unified memory (2.5 GB VRAM budget, 2 shader compiler threads, background priority).
         fixture8 = self.base / "input8.json"
         fixture8.write_text(json.dumps({"options": self.options, "op": "profile", "text": text}))
         env8 = dict(os.environ, MV_TEST_PHYSICAL_MEMORY_GB="8")
@@ -177,8 +180,10 @@ int main(int argc, const char *argv[]) { @autoreleasepool {
         cs2_8, deadlock_8 = out8.split("[deadlock.exe]")
         self.assertIn("dxgi.customVideoMemory = 2560", cs2_8)
         self.assertIn("d3d11.shaderCompilerThreads = 2", cs2_8)
+        self.assertIn("d3d11.shaderCompilerBackgroundPriority = True", cs2_8)
         self.assertIn("dxgi.customVideoMemory = 2560", deadlock_8)
         self.assertIn("d3d11.shaderCompilerThreads = 2", deadlock_8)
+        self.assertIn("d3d11.shaderCompilerBackgroundPriority = True", deadlock_8)
 
 
 if __name__ == "__main__":
