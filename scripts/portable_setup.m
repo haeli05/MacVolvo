@@ -199,7 +199,7 @@ static NSMutableDictionary *wineEnv(NSString *engine) {
         @"DXMT_CONFIG_FILE":[@"Z:" stringByAppendingString:[([fm fileExistsAtPath:join(root,@"dxmt.conf")]?join(root,@"dxmt.conf"):join(engine,@"config/dxmt.conf")) stringByReplacingOccurrencesOfString:@"/" withString:@"\\"]],
         @"DXMT_PIPELINE_CACHE_PATH":join(root,@"cache/pipelines")}];
     // The contract names Overwatch; MacVolvo's games take its place (portable_steam.h).
-    [env addEntriesFromDictionary:@{@"WINEMAC_MOUSELOOK":gameList(@";"),@"WINE_GAME_MODE":gameList(@","),
+    [env addEntriesFromDictionary:@{@"WINEMAC_MOUSELOOK":gameList(@";"),@"WINEMAC_NO_DISPLAY_MODE_SWITCH":gameList(@";"),@"WINE_GAME_MODE":gameList(@","),
         @"DXMT_PIPELINE_CACHE_NAMESPACE":@"macvolvo-v1",
         // Chrome flags for Steam's browser (portable_steam.h); the worker's own environment
         // can set others, for testing.

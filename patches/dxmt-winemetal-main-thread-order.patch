@@ -1,0 +1,34 @@
+diff --git a/src/winemetal/unix/winemetal_unix.c b/src/winemetal/unix/winemetal_unix.c
+index 918e89b..e6eb566 100644
+--- a/src/winemetal/unix/winemetal_unix.c
++++ b/src/winemetal/unix/winemetal_unix.c
+@@ -37,12 +37,20 @@ typedef int NTSTATUS;
+ #define STATUS_SUCCESS 0
+ #define STATUS_UNSUCCESSFUL 0xC0000001
+ 
++static void (*g_pfn_on_main_thread)(dispatch_block_t b) = NULL;
++static void dxmt_resolve_macdrv_symbols(void);
++
+ void
+ execute_on_main(dispatch_block_t block) {
+   if ([NSThread isMainThread]) {
+     block();
+   } else {
+-    dispatch_sync(dispatch_get_main_queue(), block);
++    dxmt_resolve_macdrv_symbols();
++    if (g_pfn_on_main_thread) {
++      g_pfn_on_main_thread(block);
++    } else {
++      dispatch_sync(dispatch_get_main_queue(), block);
++    }
+   }
+ }
+ 
+@@ -2379,6 +2387,7 @@ dxmt_resolve_macdrv_symbols(void) {
+       g_pfn_macdrv_view_create_metal_view = macdrv_functions->macdrv_view_create_metal_view;
+       g_pfn_macdrv_view_get_metal_layer = macdrv_functions->macdrv_view_get_metal_layer;
+       g_pfn_macdrv_view_release_metal_view = macdrv_functions->macdrv_view_release_metal_view;
++      g_pfn_on_main_thread = macdrv_functions->on_main_thread;
+     } else {
+       g_pfn_get_win_data = dlsym(RTLD_DEFAULT, "get_win_data");
+       g_pfn_release_win_data = dlsym(RTLD_DEFAULT, "release_win_data");

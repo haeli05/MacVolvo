@@ -1,0 +1,357 @@
+diff --git a/dlls/nsiproxy.sys/tcp.c b/dlls/nsiproxy.sys/tcp.c
+index 6b1bb9f..60f2f3f 100644
+--- a/dlls/nsiproxy.sys/tcp.c
++++ b/dlls/nsiproxy.sys/tcp.c
+@@ -239,7 +239,7 @@ struct ipv6_addr_scope *get_ipv6_addr_scope_table( unsigned int *size )
+             struct sockaddr_in6 *sin6;
+             struct ipv6_addr_scope *entry;
+ 
+-            if (cur->ifa_addr->sa_family != AF_INET6) continue;
++            if (!cur->ifa_addr || cur->ifa_addr->sa_family != AF_INET6) continue;
+ 
+             if (++num > table_size)
+             {
+@@ -305,6 +305,7 @@ static NTSTATUS tcp_conns_enumerate_all( UINT filter, struct nsi_tcp_conn_key *k
+     struct nsi_tcp_conn_static stat;
+     struct ipv6_addr_scope *addr_scopes = NULL;
+     unsigned int addr_scopes_size = 0;
++    BOOL scopes_loaded = FALSE;
+     NTSTATUS ret = STATUS_SUCCESS;
+     union tcp_connection *connections = NULL;
+ 
+@@ -337,7 +338,17 @@ static NTSTATUS tcp_conns_enumerate_all( UINT filter, struct nsi_tcp_conn_key *k
+     }
+     SERVER_END_REQ;
+ 
+-    addr_scopes = get_ipv6_addr_scope_table( &addr_scopes_size );
++    if (ret)
++    {
++        free( connections );
++        return ret;
++    }
++
++    if (!want_data || !*count)
++    {
++        free( connections );
++        return STATUS_SUCCESS;
++    }
+ 
+     for (unsigned int i = 0; i < *count; i++)
+     {
+@@ -356,6 +367,11 @@ static NTSTATUS tcp_conns_enumerate_all( UINT filter, struct nsi_tcp_conn_key *k
+             }
+             else
+             {
++                if (!scopes_loaded)
++                {
++                    addr_scopes = get_ipv6_addr_scope_table( &addr_scopes_size );
++                    scopes_loaded = TRUE;
++                }
+                 key.local.Ipv6.sin6_family = key.remote.Ipv6.sin6_family = WS_AF_INET6;
+                 memcpy( &key.local.Ipv6.sin6_addr, &conn->ipv6.local_addr, 16 );
+                 key.local.Ipv6.sin6_port = conn->ipv6.local_port;
+@@ -386,6 +402,7 @@ static NTSTATUS tcp_conns_enumerate_all( UINT filter, struct nsi_tcp_conn_key *k
+         }
+     }
+ 
++    free( addr_scopes );
+     free( connections );
+     return STATUS_SUCCESS;
+ }
+diff --git a/dlls/nsiproxy.sys/udp.c b/dlls/nsiproxy.sys/udp.c
+index 7bb93c9..a41187f 100644
+--- a/dlls/nsiproxy.sys/udp.c
++++ b/dlls/nsiproxy.sys/udp.c
+@@ -212,6 +212,7 @@ static NTSTATUS udp_endpoint_enumerate_all( void *key_data, UINT key_size, void
+     struct nsi_udp_endpoint_static stat, *stat_out = static_data;
+     struct ipv6_addr_scope *addr_scopes = NULL;
+     unsigned int addr_scopes_size = 0;
++    BOOL scopes_loaded = FALSE;
+     NTSTATUS ret = STATUS_SUCCESS;
+     union udp_endpoint *endpoints = NULL;
+ 
+@@ -246,7 +247,17 @@ static NTSTATUS udp_endpoint_enumerate_all( void *key_data, UINT key_size, void
+     }
+     SERVER_END_REQ;
+ 
+-    addr_scopes = get_ipv6_addr_scope_table( &addr_scopes_size );
++    if (ret)
++    {
++        free( endpoints );
++        return ret;
++    }
++
++    if (!want_data || !*count)
++    {
++        free( endpoints );
++        return STATUS_SUCCESS;
++    }
+ 
+     for (unsigned int i = 0; i < *count; i++)
+     {
+@@ -263,6 +274,11 @@ static NTSTATUS udp_endpoint_enumerate_all( void *key_data, UINT key_size, void
+             }
+             else
+             {
++                if (!scopes_loaded)
++                {
++                    addr_scopes = get_ipv6_addr_scope_table( &addr_scopes_size );
++                    scopes_loaded = TRUE;
++                }
+                 key.local.Ipv6.sin6_family = WS_AF_INET6;
+                 memcpy( &key.local.Ipv6.sin6_addr, &endpt->ipv6.addr, 16 );
+                 key.local.Ipv6.sin6_port = endpt->ipv6.port;
+@@ -282,6 +298,7 @@ static NTSTATUS udp_endpoint_enumerate_all( void *key_data, UINT key_size, void
+         }
+     }
+ 
++    free( addr_scopes );
+     free( endpoints );
+     return STATUS_SUCCESS;
+ }
+diff --git a/server/sock.c b/server/sock.c
+index cb83620..07df4e8 100644
+--- a/server/sock.c
++++ b/server/sock.c
+@@ -609,6 +609,60 @@ static int sockaddr_from_unix( const union unix_sockaddr *uaddr, struct WS_socka
+     }
+ }
+ 
++static void refresh_sock_addr( struct sock *sock )
++{
++    union unix_sockaddr unix_addr;
++    socklen_t unix_len;
++    int unix_fd;
++
++    if (!sock->fd) return;
++    unix_fd = get_unix_fd( sock->fd );
++    if (unix_fd < 0) return;
++
++    unix_len = sizeof(unix_addr);
++    if (!getsockname( unix_fd, &unix_addr.addr, &unix_len ))
++    {
++        if (unix_addr.addr.sa_family == AF_INET)
++        {
++            if (sock->addr_len >= (int)sizeof(struct WS_sockaddr_in) &&
++                sock->addr.in.sin_family == WS_AF_INET &&
++                !memcmp( &sock->addr.in.sin_addr, magic_loopback_addr, 4 ) &&
++                unix_addr.in.sin_addr.s_addr == htonl( INADDR_LOOPBACK ))
++            {
++                if (unix_addr.in.sin_port != 0)
++                    sock->addr.in.sin_port = unix_addr.in.sin_port;
++            }
++            else if (unix_addr.in.sin_port != 0 &&
++                     (unix_addr.in.sin_addr.s_addr != htonl( INADDR_ANY ) ||
++                      !sock->addr_len || sock->addr.in.sin_port == 0))
++            {
++                int len = sockaddr_from_unix( &unix_addr, &sock->addr.addr, sizeof(sock->addr) );
++                if (len > 0) sock->addr_len = len;
++            }
++        }
++        else if (unix_addr.addr.sa_family == AF_INET6)
++        {
++            if (unix_addr.in6.sin6_port != 0)
++            {
++                int len = sockaddr_from_unix( &unix_addr, &sock->addr.addr, sizeof(sock->addr) );
++                if (len > 0) sock->addr_len = len;
++            }
++        }
++        else
++        {
++            int len = sockaddr_from_unix( &unix_addr, &sock->addr.addr, sizeof(sock->addr) );
++            if (len > 0) sock->addr_len = len;
++        }
++    }
++
++    unix_len = sizeof(unix_addr);
++    if (!getpeername( unix_fd, &unix_addr.addr, &unix_len ))
++    {
++        int len = sockaddr_from_unix( &unix_addr, &sock->peer_addr.addr, sizeof(sock->peer_addr) );
++        if (len > 0) sock->peer_addr_len = len;
++    }
++}
++
+ static socklen_t sockaddr_to_unix( const struct WS_sockaddr *wsaddr, int wsaddrlen, union unix_sockaddr *uaddr )
+ {
+     memset( uaddr, 0, sizeof(*uaddr) );
+@@ -1437,6 +1491,7 @@ static void sock_poll_event( struct fd *fd, int event )
+             sock->state = SOCK_CONNECTED;
+             sock->connect_time = current_time;
+             sock->errors[AFD_POLL_BIT_CONNECT_ERR] = 0;
++            refresh_sock_addr( sock );
+         }
+         break;
+ 
+@@ -2141,6 +2196,7 @@ static struct sock *accept_socket( struct sock *sock )
+         if (!getsockname( acceptfd, &unix_addr.addr, &unix_len ))
+         {
+             acceptsock->addr_len = sockaddr_from_unix( &unix_addr, &acceptsock->addr.addr, sizeof(acceptsock->addr) );
++            unix_len = sizeof(unix_addr);
+             if (!getpeername( acceptfd, &unix_addr.addr, &unix_len ))
+                 acceptsock->peer_addr_len = sockaddr_from_unix( &unix_addr,
+                                                                 &acceptsock->peer_addr.addr,
+@@ -2205,6 +2261,7 @@ static int accept_into_socket( struct sock *sock, struct sock *acceptsock )
+     if (!getsockname( get_unix_fd( newfd ), &unix_addr.addr, &unix_len ))
+     {
+         acceptsock->addr_len = sockaddr_from_unix( &unix_addr, &acceptsock->addr.addr, sizeof(acceptsock->addr) );
++        unix_len = sizeof(unix_addr);
+         if (!getpeername( get_unix_fd( newfd ), &unix_addr.addr, &unix_len ))
+             acceptsock->peer_addr_len = sockaddr_from_unix( &unix_addr,
+                                                             &acceptsock->peer_addr.addr,
+@@ -2787,10 +2844,8 @@ static void sock_ioctl( struct fd *fd, ioctl_code_t code, struct async *async )
+         /* a connected or connecting socket can no longer be accepted into */
+         allow_fd_caching( sock->fd );
+ 
+-        unix_len = sizeof(unix_addr);
+-        getsockname( unix_fd, &unix_addr.addr, &unix_len );
+-        sock->addr_len = sockaddr_from_unix( &unix_addr, &sock->addr.addr, sizeof(sock->addr) );
+-        sock->peer_addr_len = sockaddr_from_unix( &peer_addr, &sock->peer_addr.addr, sizeof(sock->peer_addr));
++        sock->peer_addr_len = sockaddr_from_unix( &peer_addr, &sock->peer_addr.addr, sizeof(sock->peer_addr) );
++        refresh_sock_addr( sock );
+ 
+         sock->bound = 1;
+ 
+@@ -3175,6 +3230,9 @@ static void sock_ioctl( struct fd *fd, ioctl_code_t code, struct async *async )
+             return;
+         }
+ 
++        if (sock->state == SOCK_CONNECTED || sock->state == SOCK_CONNECTING)
++            refresh_sock_addr( sock );
++
+         if (get_reply_max_size() < sock->addr_len)
+         {
+             set_error( STATUS_BUFFER_TOO_SMALL );
+@@ -4298,6 +4356,10 @@ static MIB_TCP_STATE get_tcp_socket_state( int fd )
+ 
+     struct tcp_info info;
+     socklen_t info_len = sizeof(info);
++
++    if (fd < 0)
++        return MIB_TCP_STATE_CLOSED;
++
+     if (getsockopt( fd, IPPROTO_TCP, TCP_INFO, &info, &info_len ) == 0)
+         return tcp_state_to_mib_state( info.tcpi_state );
+ 
+@@ -4307,11 +4369,19 @@ static MIB_TCP_STATE get_tcp_socket_state( int fd )
+     return MIB_TCP_STATE_ESTAB;
+ }
+ 
++static int is_v4mapped_addr( const unsigned char *addr )
++{
++    static const unsigned char prefix[12] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff };
++    return !memcmp( addr, prefix, sizeof(prefix) );
++}
++
+ struct enum_tcp_connection_info
+ {
+     MIB_TCP_STATE state_filter;
+     unsigned int count;
+-    union tcp_connection *conn;
++    unsigned int capacity;
++    union tcp_connection *conns;
++    int oom;
+ };
+ 
+ static int enum_tcp_connections( struct process *process, struct object *obj, void *user )
+@@ -4323,21 +4393,32 @@ static int enum_tcp_connections( struct process *process, struct object *obj, vo
+ 
+     assert( obj->ops == &sock_ops );
+ 
++    if (info->oom) return 0;
++
+     if (sock->type != WS_SOCK_STREAM || !(sock->family == WS_AF_INET || sock->family == WS_AF_INET6))
+         return 0;
+ 
+-    socket_state = get_tcp_socket_state( get_unix_fd(sock->fd) );
++    socket_state = get_tcp_socket_state( get_unix_fd( sock->fd ) );
+     if (info->state_filter && socket_state != info->state_filter)
+         return 0;
+ 
+-    if (!info->conn)
++    if (socket_state != MIB_TCP_STATE_LISTEN && socket_state != MIB_TCP_STATE_CLOSED)
++        refresh_sock_addr( sock );
++
++    if (info->count == info->capacity)
+     {
+-        info->count++;
+-        return 0;
++        unsigned int new_cap = info->capacity ? info->capacity * 2 : 32;
++        union tcp_connection *new_conns = realloc( info->conns, new_cap * sizeof(*new_conns) );
++        if (!new_conns)
++        {
++            info->oom = 1;
++            return 0;
++        }
++        info->conns = new_conns;
++        info->capacity = new_cap;
+     }
+ 
+-    assert( info->count );
+-    conn = info->conn++;
++    conn = &info->conns[info->count++];
+     memset( conn, 0, sizeof(*conn) );
+ 
+     conn->common.family = sock->family;
+@@ -4354,6 +4435,19 @@ static int enum_tcp_connections( struct process *process, struct object *obj, vo
+             conn->ipv4.remote_port = sock->peer_addr.in.sin_port;
+         }
+     }
++    else if (is_v4mapped_addr( (const unsigned char *)&sock->addr.in6.sin6_addr ) &&
++             (!sock->peer_addr_len ||
++              is_v4mapped_addr( (const unsigned char *)&sock->peer_addr.in6.sin6_addr )))
++    {
++        conn->common.family = WS_AF_INET;
++        memcpy( &conn->ipv4.local_addr, (const unsigned char *)&sock->addr.in6.sin6_addr + 12, 4 );
++        conn->ipv4.local_port = sock->addr.in6.sin6_port;
++        if (sock->peer_addr_len)
++        {
++            memcpy( &conn->ipv4.remote_addr, (const unsigned char *)&sock->peer_addr.in6.sin6_addr + 12, 4 );
++            conn->ipv4.remote_port = sock->peer_addr.in6.sin6_port;
++        }
++    }
+     else
+     {
+         memcpy( &conn->ipv6.local_addr, &sock->addr.in6.sin6_addr, 16 );
+@@ -4367,30 +4461,32 @@ static int enum_tcp_connections( struct process *process, struct object *obj, vo
+         }
+     }
+ 
+-    info->count--;
+-
+     return 0;
+ }
+ 
+ DECL_HANDLER(get_tcp_connections)
+ {
+-    struct enum_tcp_connection_info info;
++    struct enum_tcp_connection_info info = { 0 };
+     union tcp_connection *conn;
+     data_size_t max_conns = get_reply_max_size() / sizeof(*conn);
+ 
+     info.state_filter = req->state_filter;
+-    info.conn = NULL;
+-    info.count = 0;
+     enum_handles_of_type( &sock_ops, enum_tcp_connections, &info );
++    if (info.oom)
++    {
++        free( info.conns );
++        set_error( STATUS_NO_MEMORY );
++        return;
++    }
++
+     reply->count = info.count;
+ 
+     if (max_conns < info.count)
+         set_error( STATUS_BUFFER_TOO_SMALL );
+-    else if ((conn = set_reply_data_size( info.count * sizeof(*conn) )))
+-    {
+-        info.conn = conn;
+-        enum_handles_of_type( &sock_ops, enum_tcp_connections, &info );
+-    }
++    else if (info.count && (conn = set_reply_data_size( info.count * sizeof(*conn) )))
++        memcpy( conn, info.conns, info.count * sizeof(*conn) );
++
++    free( info.conns );
+ }
+ 
+ struct enum_udp_endpoint_info

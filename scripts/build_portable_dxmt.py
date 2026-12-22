@@ -92,6 +92,13 @@ def build(work,tools,jobs,signing=SIGNING):
     check=subprocess.run(['git','apply','--check',str(residency_freeze)],cwd=source,capture_output=True)
     if check.returncode==0:run('git','apply',residency_freeze,cwd=source)
     else:run('git','apply','--reverse','--check',residency_freeze,cwd=source)
+    # Route winemetal execute_on_main through winemac.drv's OnMainThread FIFO so
+    # canvas setup and fullscreen transitions stay strictly ordered with view/window ops.
+    main_thread_order=ROOT/'patches/dxmt-winemetal-main-thread-order.patch'
+    if hashlib.sha256(main_thread_order.read_bytes()).hexdigest()!='219afd720369cc2668186891a6a378bb4d399b98ab8282f8469b3a12fa8b9e88':raise ValueError('Winemetal main-thread order patch changed')
+    check=subprocess.run(['git','apply','--check',str(main_thread_order)],cwd=source,capture_output=True)
+    if check.returncode==0:run('git','apply',main_thread_order,cwd=source)
+    else:run('git','apply','--reverse','--check',main_thread_order,cwd=source)
     wrapper=source/'portable_metal.py'
     shutil.copy2(ROOT/'scripts/portable_metal.py',wrapper);wrapper.chmod(0o755)
     env=os.environ.copy();env.pop('DESTDIR',None)
@@ -118,6 +125,7 @@ def build(work,tools,jobs,signing=SIGNING):
         'unified_perf_patch_sha256':hashlib.sha256(unified_perf.read_bytes()).hexdigest(),
         'swap_context_state_patch_sha256':hashlib.sha256(swap_ctx_state.read_bytes()).hexdigest(),
         'residency_freeze_fixes_patch_sha256':hashlib.sha256(residency_freeze.read_bytes()).hexdigest(),
+        'winemetal_main_thread_order_patch_sha256':hashlib.sha256(main_thread_order.read_bytes()).hexdigest(),
         'nvngx_certificate_sha256':hashlib.sha256((signing/sign_pe.LEAF).read_bytes()).hexdigest(),
         'portable_metal_patch_sha256':hashlib.sha256(portable_patch.read_bytes()).hexdigest(),
         'portable_metal_wrapper_sha256':hashlib.sha256(wrapper.read_bytes()).hexdigest(),

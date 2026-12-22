@@ -301,6 +301,14 @@ late-game pool thrashing, nil-drawable hazards, and shader archive exhaustion:
   `512 MB` to `768 MB` in `src/winemetal/unix/pipeline_cache.c` so large late-game shader sets
   continue archiving instead of hitting the `128 MB` cap.
 
+`dxmt-winemetal-main-thread-order.patch` fixes main-thread ordering races between DXMT canvas
+configuration/fullscreen transitions and `winemac.drv` view/window operations:
+- Captures `macdrv_functions->on_main_thread` in `dxmt_resolve_macdrv_symbols()` inside
+  `src/winemetal/unix/winemetal_unix.c` and routes `execute_on_main()` through it (falling back
+  to `dispatch_sync(dispatch_get_main_queue(), block)` if unavailable) so DXMT blocks execute in
+  strict FIFO order behind `OnMainThreadAsync` (`macdrv_set_view_superview`, `macdrv_set_view_frame`,
+  `macdrv_set_view_hidden`, `macdrv_order_cocoa_window`).
+
 ## Wine
 
 These apply to the `sources/wine` subtree of the
@@ -413,11 +421,53 @@ patches above:
   `PackagesDragWindowRelativeToMouse` during left-clicks or combat sprays, and guards the
   `NSWindowWillStartDraggingNotification` observer against fullscreen/immovable windows.
 
+`wine-winemac-black-screen-fix.patch` applies to `dlls/winemac.drv` right after
+`wine-winemac-fullscreen-drag.patch` and fixes Deadlock / Source 2 launching with a black screen
+while audio plays on Retina MacBooks (e.g. `1920×1200 @ 120 Hz` matching Apple's low-res `1x` mode
+and colliding with DXMT's native macOS fullscreen Space):
+- Adds `WINEMAC_NO_DISPLAY_MODE_SWITCH` (`"1"`, `"0"`, or `;`/`,`-separated exe list) in
+  `macdrv_main.c` and lock-free atomic `macdrv_v1_any_canvas_active_or_requested()` in `cocoa_v1.m`
+  (maintained on state changes, `windowWillClose:`, and `OWCanvas -dealloc`).
+- Refuses non-original physical mode switches in `display.c` (`macdrv_ChangeDisplaySettings`) when
+  `no_display_mode_switch`, a v1 canvas is active/requested, or Retina would drop to a low-res `1x`
+  mode (`WINEMAC_ALLOW_LOWRES_MODE_SWITCH=1` opts out), while keeping original desktop mode restores
+  allowed, and synchronously calls `check_retina_status()` after successful mode calls.
+- Adds `-releaseDisplaysForNativeFullScreen` in `cocoa_app.m` (called by `cocoa_v1.m:requestTransition`
+  before `[window toggleFullScreen:nil]`), skips realizing `latentDisplayModes` in
+  `applicationDidBecomeActive:` when a v1 canvas is active/requested, and excludes native-fullscreen
+  and v1-canvas windows from `updateFullscreenWindows`.
+- Fixes `WineWindow` in `cocoa_window.m`: keeps native-fullscreen / v1-canvas windows at
+  `NSNormalWindowLevel` in `minimumLevelForActive:`, clears `fullscreen` in `updateFullscreen` /
+  `windowWillEnterFullScreen:` / `windowDidEnterFullScreen:`, guards `setRetinaMode:` on active
+  canvas / native fullscreen windows (scaling `nonFullscreenFrame` and re-running
+  `macdrv_v1_canvas_layout` instead of clobbering the live frame), blocks `setMask:` black
+  letterbox overlays while a canvas is active/requested, clears `_metalView` via `clearMetalView:`
+  in `macdrv_view_release_metal_view`, and ensures `macdrv_v1_canvas_layout` / `updateLayers`
+  unhide client/Metal views, fit Metal view frames to `client.bounds`, and restore opacity via
+  `windowDidDrawContent`.
+
 `wine-nsiproxy-iflist-cache.patch`: caches macOS `sysctl(NET_RT_IFLIST, 0)` and
 `if_list` refreshes for 1 second (`WINE_UNCACHED_IFINFO=1` opts out) in
 `nsiproxy.sys` so periodic `GetAdaptersAddresses` / `GetIfTable2` polls populate
 `oper_status`, `mtu`, link speed, and traffic counters from one routing snapshot
 instead of opening sockets and running ~150 `ioctl`/`sysctl` calls per poll.
+
+`wine-tcp-table-fixes.patch`: fixes Steam startup error `0x3008` (`CWebUITransport::BVerifyConnection`
+loopback PID verification via `GetExtendedTcpTable(AF_INET, TCP_TABLE_OWNER_PID_CONNECTIONS)`)
+across `server/sock.c` and `dlls/nsiproxy.sys/{tcp,udp}.c`:
+- Adds `refresh_sock_addr()` in `server/sock.c` to refresh live `getsockname()`/`getpeername()`
+  (preserving `magic_loopback_addr` while updating ephemeral ports), fixes the unchecked
+  `getsockname()` in `IOCTL_AFD_WINE_CONNECT`, refreshes addresses on `SOCK_CONNECTING ->
+  SOCK_CONNECTED` in `sock_poll_event()` and in `IOCTL_AFD_GETSOCKNAME`, and resets `unix_len`
+  before `getpeername()` in `accept_socket()`/`accept_into_socket()`.
+- Returns `MIB_TCP_STATE_CLOSED` for `fd < 0` in `get_tcp_socket_state()`, rewrites
+  `enum_tcp_connections()` / `DECL_HANDLER(get_tcp_connections)` to a single-pass dynamic
+  buffer (eliminating two-pass `assert( info->count )` crashes and stale slots), refreshes
+  active TCP endpoints before reporting, and maps dual-stack IPv4-mapped IPv6 addresses
+  (`::ffff:x.x.x.x`) to `WS_AF_INET` entries matching Windows `GetExtendedTcpTable(AF_INET)`.
+- Guards `!cur->ifa_addr` in `dlls/nsiproxy.sys/tcp.c` `get_ipv6_addr_scope_table()` (macOS
+  VPN/utun interfaces), checks non-zero `ret` after `SERVER_END_REQ`, lazily loads IPv6 scope
+  tables only when IPv6 entries are present, and frees `addr_scopes` in both `tcp.c` and `udp.c`.
 
 `wine-coreaudio-underrun.patch`: fixes WASAPI / SDL3 / CoreAudio underruns and
 teamfight crackling across `winecoreaudio.drv` and `avrt.dll`:

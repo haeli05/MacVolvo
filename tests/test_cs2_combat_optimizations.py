@@ -15,6 +15,7 @@ UNIFIED_PATCH = ROOT / "patches/dxmt-unified-memory-and-encoder-perf.patch"
 SWAP_PATCH = ROOT / "patches/dxmt-swap-device-context-state.patch"
 RESIDENCY_FREEZE_PATCH = ROOT / "patches/dxmt-residency-and-freeze-fixes.patch"
 WINEMAC_DRAG_PATCH = ROOT / "patches/wine-winemac-fullscreen-drag.patch"
+WINE_TCP_TABLE_PATCH = ROOT / "patches/wine-tcp-table-fixes.patch"
 DXMT_SRC = ROOT / "runtime/source/dxmt"
 WINE_SRC = ROOT / "runtime/source/cx26/sources/wine"
 
@@ -140,6 +141,39 @@ class CS2CombatOptimizations(unittest.TestCase):
                     subprocess.run(["git", "apply", "--check", str(p)], cwd=tdir, check=True)
                     subprocess.run(["git", "apply", str(p)], cwd=tdir, check=True)
                 subprocess.run(["git", "apply", "--reverse", "--check", str(WINEMAC_DRAG_PATCH)], cwd=tdir, check=True)
+
+    def test_wine_tcp_table_fixes_patch_pinned_and_applies(self):
+        text = WINE_TCP_TABLE_PATCH.read_text()
+        for token in (
+            "refresh_sock_addr",
+            "is_v4mapped_addr",
+            "!cur->ifa_addr",
+            "free( addr_scopes )",
+            "struct enum_tcp_connection_info info = { 0 };",
+            "MIB_TCP_STATE_CLOSED",
+        ):
+            self.assertIn(token, text)
+        self.assertIn("wine-tcp-table-fixes.patch", (ROOT / "patches/README.md").read_text())
+        runtime_py = (ROOT / "scripts/build_portable_runtime.py").read_text()
+        self.assertIn("wine-tcp-table-fixes.patch", runtime_py)
+        digest = hashlib.sha256(WINE_TCP_TABLE_PATCH.read_bytes()).hexdigest()
+        self.assertIn(digest, runtime_py)
+
+        if (WINE_SRC / "server/sock.c").is_file():
+            with tempfile.TemporaryDirectory() as tmp:
+                tdir = Path(tmp)
+                for rel in (
+                    "server/sock.c",
+                    "dlls/nsiproxy.sys/tcp.c",
+                    "dlls/nsiproxy.sys/udp.c",
+                ):
+                    dst = tdir / rel
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(WINE_SRC / rel, dst)
+                subprocess.run(["git", "init", "-q"], cwd=tdir, check=True)
+                subprocess.run(["git", "apply", "--check", str(WINE_TCP_TABLE_PATCH)], cwd=tdir, check=True)
+                subprocess.run(["git", "apply", str(WINE_TCP_TABLE_PATCH)], cwd=tdir, check=True)
+                subprocess.run(["git", "apply", "--reverse", "--check", str(WINE_TCP_TABLE_PATCH)], cwd=tdir, check=True)
 
     def test_pacing_mode3_gunfight_backoff_and_suballoc_slabs(self):
         harness = r"""

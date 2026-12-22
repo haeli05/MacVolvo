@@ -5,7 +5,7 @@
 A Mac launcher built on [Recall](https://github.com/AsherJN/recall).
 Install Steam, choose your game, and play through Wine and DXMT.
 
-## [⬇ MacVolvo v1.7.1 · DXMT](https://github.com/haeli05/MacVolvo/releases/download/v1.7.1/MacVolvo-1.7.1.dmg)
+## [⬇ MacVolvo v1.7.2 · DXMT](https://github.com/haeli05/MacVolvo/releases/download/v1.7.2/MacVolvo-1.7.2.dmg)
 
 Developer ID signed, Apple notarized and stapled.
 
@@ -14,8 +14,8 @@ Developer ID signed, Apple notarized and stapled.
 [Report a bug](https://github.com/haeli05/MacVolvo/issues) ·
 [Sponsor on GitHub](https://github.com/sponsors/haeli05)
 
-> **v1.7.1.** Fixes late-game Deadlock **5–8 second freezes**, eliminates **512k+ macOS 27 IOGPU kernel faults/match**, raises the Metal shader archive cap to **256 MB**, and restores normal-priority shader compilation on `>8`-core, `>12 GB` Macs — plus everything in `v1.7` (8 GB & 16 GB unified-memory overhaul cutting DXMT buffer overhead by **63%**, Deadlock 6v6 teamfight audio fix, Steam Overlay `SwapDeviceContextState` crash fix for Steam build `1797451042+`, clean `Cmd+Q` shutdown, and `v1.6`'s Fraunces UI redesign and APFS free-space fix).
-> Read the [release notes](docs/releases/v1.7.1.md) before downloading.
+> **v1.7.2.** Fixes **Steam startup error `0x3008`**, **Deadlock launching with a black screen while audio plays** (Retina-to-1x Mode 72 display capture collision + `winemetal.so` main-thread ordering), and the **~40 px vertical mouse pointer offset on notched MacBooks** across all resolutions — plus everything in `v1.7.1` / `v1.7` (late-game Deadlock 5–8 s freeze fix, 512k+ IOGPU kernel-fault fix, 8 GB & 16 GB unified-memory overhaul cutting DXMT buffer overhead by **63%**, Deadlock 6v6 teamfight audio fix, Steam Overlay `SwapDeviceContextState` crash fix, clean `Cmd+Q` shutdown, and `v1.6`'s Fraunces UI redesign and APFS free-space fix).
+> Read the [release notes](docs/releases/v1.7.2.md) before downloading.
 >
 > **Support MacVolvo:** [GitHub Sponsors](https://github.com/sponsors/haeli05) · ETH / EVM tokens: `0xF9E02474ae3A1615Aa64B4Ce6B1e9fdA0196358e`
 
@@ -69,9 +69,7 @@ an account you're prepared to take that risk with.
 
 ## Known issues
 
-- **Black screen with sound on launch:** quit the game completely and restart it.
-  This can happen from either MacVolvo or Steam. A captured fullscreen deadlock is
-  fixed, but the intermittent symptom is not considered fully resolved.
+- **Black screen with sound on launch:** v1.7.2 fixes the Retina-to-1x Mode 72 display-capture collision and native fullscreen level/view ordering bug that caused Deadlock to launch black with audio. If a game ever still opens black, quit it completely and restart it.
 - **Audio static or crackling on external DACs:** v1.7 fixes the WASAPI/SDL3 `480`-vs-`512`
   frame clamp and enables Mach real-time `"Pro Audio"` scheduling at standard `48 kHz`. If an
   external USB/Bluetooth device still crackles, open **Audio MIDI Setup → Window → Show Audio Devices**,
@@ -85,7 +83,7 @@ an account you're prepared to take that risk with.
   display before changing in-game video settings.
 - **Steam store/profile flicker:** pages may flicker briefly while loading.
 
-See [v1.7.1 release notes](docs/releases/v1.7.1.md) (and [v1.7](docs/releases/v1.7.md) / [v1.6](docs/releases/v1.6.md) / [v1.5](docs/releases/v1.5.md)) for the current validation limits.
+See [v1.7.2 release notes](docs/releases/v1.7.2.md) (and [v1.7.1](docs/releases/v1.7.1.md) / [v1.7](docs/releases/v1.7.md) / [v1.6](docs/releases/v1.6.md) / [v1.5](docs/releases/v1.5.md)) for the current validation limits.
 
 ## Building from source
 
