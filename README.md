@@ -5,7 +5,7 @@
 A Mac launcher built on [Recall](https://github.com/AsherJN/recall).
 Install Steam, choose your game, and play through Wine and DXMT.
 
-## [⬇ MacVolvo v1.7.2 · DXMT](https://github.com/haeli05/MacVolvo/releases/download/v1.7.2/MacVolvo-1.7.2.dmg)
+## [⬇ MacVolvo v1.7.3 · DXMT](https://github.com/haeli05/MacVolvo/releases/download/v1.7.3/MacVolvo-1.7.3.dmg)
 
 Developer ID signed, Apple notarized and stapled.
 
@@ -14,8 +14,8 @@ Developer ID signed, Apple notarized and stapled.
 [Report a bug](https://github.com/haeli05/MacVolvo/issues) ·
 [Sponsor on GitHub](https://github.com/sponsors/haeli05)
 
-> **v1.7.2.** Fixes **Steam startup error `0x3008`**, **Deadlock launching with a black screen while audio plays** (Retina-to-1x Mode 72 display capture collision + `winemetal.so` main-thread ordering), and the **~40 px vertical mouse pointer offset on notched MacBooks** across all resolutions — plus everything in `v1.7.1` / `v1.7` (late-game Deadlock 5–8 s freeze fix, 512k+ IOGPU kernel-fault fix, 8 GB & 16 GB unified-memory overhaul cutting DXMT buffer overhead by **63%**, Deadlock 6v6 teamfight audio fix, Steam Overlay `SwapDeviceContextState` crash fix, clean `Cmd+Q` shutdown, and `v1.6`'s Fraunces UI redesign and APFS free-space fix).
-> Read the [release notes](docs/releases/v1.7.2.md) before downloading.
+> **v1.7.3.** Fixes the remaining **~24 px downward mouse click offset in Deadlock's in-game menus** (`window_rect_from_client` canvas alignment for `SDL_app` across all resolutions & DPI scales) — plus everything in `v1.7.2` / `v1.7.1` / `v1.7` (Steam startup error `0x3008` fix, Deadlock black-screen-with-audio fix, notched MacBook canvas origin fix, late-game Deadlock 5–8 s freeze fix, 512k+ IOGPU kernel-fault fix, 8 GB & 16 GB unified-memory overhaul cutting DXMT buffer overhead by **63%**, Deadlock 6v6 teamfight audio fix, Steam Overlay `SwapDeviceContextState` crash fix, clean `Cmd+Q` shutdown, and `v1.6`'s Fraunces UI redesign and APFS free-space fix).
+> Read the [release notes](docs/releases/v1.7.3.md) before downloading.
 >
 > **Support MacVolvo:** [GitHub Sponsors](https://github.com/sponsors/haeli05) · ETH / EVM tokens: `0xF9E02474ae3A1615Aa64B4Ce6B1e9fdA0196358e`
 
@@ -83,7 +83,7 @@ an account you're prepared to take that risk with.
   display before changing in-game video settings.
 - **Steam store/profile flicker:** pages may flicker briefly while loading.
 
-See [v1.7.2 release notes](docs/releases/v1.7.2.md) (and [v1.7.1](docs/releases/v1.7.1.md) / [v1.7](docs/releases/v1.7.md) / [v1.6](docs/releases/v1.6.md) / [v1.5](docs/releases/v1.5.md)) for the current validation limits.
+See [v1.7.3 release notes](docs/releases/v1.7.3.md) (and [v1.7.2](docs/releases/v1.7.2.md) / [v1.7.1](docs/releases/v1.7.1.md) / [v1.7](docs/releases/v1.7.md) / [v1.6](docs/releases/v1.6.md) / [v1.5](docs/releases/v1.5.md)) for the current validation limits.
 
 ## Building from source
 

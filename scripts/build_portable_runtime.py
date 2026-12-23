@@ -77,7 +77,7 @@ V1_PATCHES = {
     'wine-win32u-display-log.patch': '1d0dae5d4810becf72bbb79d2259b97683f09481c91617ae543fd510d853aeff',
     'wine-winemac-activation.patch': '4bdf53d2ed4c1ab6890ed895057578fe09ba724ff26ead7ce6f4ba9dc25a4adf',
     'wine-winemac-fullscreen-drag.patch': 'ace08f89ffc6f9a8ee9f4b3f417fa3e04242b6c2ccc09a9a127891debd3d8d55',
-    'wine-winemac-black-screen-fix.patch': 'c0a1b3f6d917a023abc16d1ab8d89f0b3b802004a7b9356b0a65c2c876e03866',
+    'wine-winemac-black-screen-fix.patch': '987e6b8fc64f4b85685919e155c1d15788a63dff5731a63939260d56dcf4bf0f',
     'wine-coreaudio-underrun.patch': '5807a5255a5261db34ce2ba62d2e8b33c49e890175c7d16c1fa0a555c428bd78',
     'wine-nsiproxy-iflist-cache.patch': '71bdfa8fe2bdd68864ee70192f491a83ce2bc81f00d27e55ef2737b3a7004136',
     'wine-tcp-table-fixes.patch': '338688e9697f588c1d2c2b7414fc9c8916b6ff039f17ff72c9f09f60601faf1a',

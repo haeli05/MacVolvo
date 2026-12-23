@@ -412,6 +412,70 @@ int main(void) {
         subprocess.run(["/usr/bin/clang", "-Wall", "-Wextra", "-Werror", str(c_file), "-o", str(bin_file)], check=True)
         subprocess.run([str(bin_file)], check=True)
 
+    @unittest.skipUnless(WINE_BASE.exists(), "requires pinned Wine source")
+    def test_8_canvas_window_frame_aligns_client_rect_not_visible_rect(self):
+        win_c = (self.patched_driver / "window.c").read_text()
+        cw_m = (self.patched_driver / "cocoa_window.m").read_text()
+        self.assertIn("static RECT window_rect_from_client(const struct window_rects *rects, RECT client)", win_c)
+        self.assertIn("event->window_frame_changed.canvas ? window_rect_from_client(&data->rects, rect)", win_c)
+        self.assertIn("macdrv_set_cocoa_window_frame(data->cocoa_window, &frame, &client_frame);", win_c)
+        self.assertIn("event->window_frame_changed.canvas = macdrv_v1_canvas_active(self);", cw_m)
+        self.assertIn("[window restoreCanvasFrame:(client_frame ? *client_frame : *new_frame)];", cw_m)
+
+        harness = r"""
+#include <assert.h>
+
+typedef struct { long left, top, right, bottom; } RECT;
+struct window_rects { RECT window, visible, client; };
+
+static RECT window_rect_from_client(const struct window_rects *rects, RECT client) {
+    RECT ret;
+    ret.left   = client.left   + (rects->window.left   - rects->client.left);
+    ret.top    = client.top    + (rects->window.top    - rects->client.top);
+    ret.right  = client.right  + (rects->window.right  - rects->client.right);
+    ret.bottom = client.bottom + (rects->window.bottom - rects->client.bottom);
+    return ret;
+}
+
+int main(void) {
+    /* Deadlock SDL_app (WS_CAPTION at 192 DPI with custom WM_NCCALCSIZE):
+     * window = (-3, -54)-(1923, 1203), visible = (0, 0)-(1920, 1200),
+     * client = (-3, -54)-(1917, 1146). Target canvas = (0, 0)-(1920, 1200). */
+    struct window_rects dl = {
+        .window  = { -3, -54, 1923, 1203 },
+        .visible = {  0,   0, 1920, 1200 },
+        .client  = { -3, -54, 1917, 1146 },
+    };
+    RECT target = { 0, 0, 1920, 1200 };
+    RECT wr = window_rect_from_client(&dl, target);
+    assert(wr.left == 0 && wr.top == 0 && wr.right == 1926 && wr.bottom == 1257);
+
+    /* Standard WS_OVERLAPPEDWINDOW (client == visible, inset by +3,+54,-3,-3). */
+    struct window_rects std = {
+        .window  = { 100, 100, 2026, 1357 },
+        .visible = { 103, 154, 2023, 1354 },
+        .client  = { 103, 154, 2023, 1354 },
+    };
+    RECT wr2 = window_rect_from_client(&std, target);
+    assert(wr2.left == -3 && wr2.top == -54 && wr2.right == 1923 && wr2.bottom == 1203);
+
+    /* Borderless WS_POPUP (window == visible == client). */
+    struct window_rects pop = {
+        .window  = { 0, 0, 1920, 1200 },
+        .visible = { 0, 0, 1920, 1200 },
+        .client  = { 0, 0, 1920, 1200 },
+    };
+    RECT wr3 = window_rect_from_client(&pop, target);
+    assert(wr3.left == 0 && wr3.top == 0 && wr3.right == 1920 && wr3.bottom == 1200);
+    return 0;
+}
+"""
+        c_file = Path(self.tmp.name) / "test_client_rect.c"
+        bin_file = Path(self.tmp.name) / "test_client_rect"
+        c_file.write_text(harness)
+        subprocess.run(["/usr/bin/clang", "-Wall", "-Wextra", "-Werror", str(c_file), "-o", str(bin_file)], check=True)
+        subprocess.run([str(bin_file)], check=True)
+
 
 if __name__ == "__main__":
     unittest.main()

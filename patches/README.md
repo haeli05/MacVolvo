@@ -445,6 +445,11 @@ and colliding with DXMT's native macOS fullscreen Space):
   in `macdrv_view_release_metal_view`, and ensures `macdrv_v1_canvas_layout` / `updateLayers`
   unhide client/Metal views, fit Metal view frames to `client.bounds`, and restore opacity via
   `windowDidDrawContent`.
+- Anchors `OWCanvas.logicalOrigin` to the monitor origin on notched MacBooks (`cocoa_v1.m`) and
+  aligns active v1 canvas frames in `window.c` (`macdrv_window_frame_changed`, `macdrv_ShowWindow`)
+  using `window_rect_from_client` (with `data->rects.client` passed to `restoreCanvasFrame:`) so
+  `SDL_app` windows keeping `WS_CAPTION` + custom `WM_NCCALCSIZE` map `ClientToScreen(0, 0)` to
+  `(0, 0)` across all resolutions and DPI scales.
 
 `wine-nsiproxy-iflist-cache.patch`: caches macOS `sysctl(NET_RT_IFLIST, 0)` and
 `if_list` refreshes for 1 second (`WINE_UNCACHED_IFINFO=1` opts out) in
