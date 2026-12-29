@@ -476,6 +476,288 @@ int main(void) {
         subprocess.run(["/usr/bin/clang", "-Wall", "-Wextra", "-Werror", str(c_file), "-o", str(bin_file)], check=True)
         subprocess.run([str(bin_file)], check=True)
 
+    @unittest.skipUnless(WINE_BASE.exists(), "requires pinned Wine source")
+    def test_9_canvas_and_custom_frame_visible_rect_covers_cs2_top_menu_bar(self):
+        win_c = (self.patched_driver / "window.c").read_text()
+        cw_h = (self.patched_driver / "cocoa_window.h").read_text()
+        cw_m = (self.patched_driver / "cocoa_window.m").read_text()
+        cv1_m = (self.patched_driver / "cocoa_v1.m").read_text()
+        mac_h = (self.patched_driver / "macdrv.h").read_text()
+        cocoa_h = (self.patched_driver / "macdrv_cocoa.h").read_text()
+
+        # Verify patched source invariants across all 6 files
+        self.assertIn("int canvasActiveAtomic;", cw_h)
+        self.assertIn("- (void) setCanvasActiveAtomic:(BOOL)active;", cw_h)
+        self.assertIn("extern bool macdrv_cocoa_window_canvas_active(macdrv_window w);", cocoa_h)
+        self.assertIn("__atomic_store_n(&canvasActiveAtomic, active ? 1 : 0, __ATOMIC_RELEASE);", cw_m)
+        self.assertIn("bool macdrv_cocoa_window_canvas_active(macdrv_window w)", cw_m)
+        self.assertIn("__atomic_load_n(&window->canvasActiveAtomic, __ATOMIC_ACQUIRE) != 0;", cw_m)
+
+        set_vf = extract_c_block(cw_m, "void macdrv_set_view_frame(macdrv_view v, CGRect rect)")
+        self.assertIn("macdrv_v1_canvas_active(window)", set_vf)
+        self.assertIn("[view superview] == [window contentView]", set_vf)
+
+        self.assertIn("[window setCanvasActiveAtomic:entering];", cv1_m)
+        self.assertIn("[window setCanvasActiveAtomic:NO];", cv1_m)
+        self.assertIn("[(WineWindow *)candidate setCanvasActiveAtomic:(state && state->active)];", cv1_m)
+
+        self.assertIn("unsigned int        custom_client_caption : 1;", mac_h)
+        self.assertIn("unsigned int        custom_client_border : 1;", mac_h)
+
+        self.assertIn("static void update_custom_client_frame(struct macdrv_win_data *data, const struct window_rects *rects)", win_c)
+        create_wd = extract_c_block(win_c, "static struct macdrv_win_data *macdrv_create_win_data(HWND hwnd, const struct window_rects *rects)")
+        self.assertIn("update_custom_client_frame(data, rects);", create_wd)
+        pos_changing = extract_c_block(win_c, "BOOL macdrv_WindowPosChanging(HWND hwnd, UINT swp_flags, BOOL shaped, const struct window_rects *rects)")
+        self.assertIn("update_custom_client_frame(data, rects);", pos_changing)
+        get_feats = extract_c_block(win_c, "static struct macdrv_window_features get_cocoa_window_features(struct macdrv_win_data *data, DWORD style, DWORD ex_style)")
+        self.assertIn("if (wf.title_bar && (data->custom_client_caption || is_custom_frame_app()))", get_feats)
+        get_masks = extract_c_block(win_c, "BOOL macdrv_GetWindowStyleMasks(HWND hwnd, UINT style, UINT ex_style, UINT *style_mask, UINT *ex_style_mask)")
+        self.assertIn("macdrv_cocoa_window_canvas_active(data->cocoa_window)", get_masks)
+        self.assertIn("if (canvas_active || (custom_caption && custom_border))", get_masks)
+        self.assertIn("*style_mask = *ex_style_mask = 0;", get_masks)
+        frame_chg = extract_c_block(win_c, "void macdrv_window_frame_changed(HWND hwnd, const macdrv_event *event)")
+        self.assertIn("flags |= SWP_FRAMECHANGED;", frame_chg)
+        self.assertIn("if (!(flags & SWP_NOSIZE) || !(flags & SWP_NOMOVE) || (flags & SWP_FRAMECHANGED))", frame_chg)
+
+        harness = r"""
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+
+typedef int BOOL;
+typedef uint32_t UINT;
+#define TRUE 1
+#define FALSE 0
+
+#define WS_BORDER     0x00800000u
+#define WS_DLGFRAME   0x00400000u
+#define WS_CAPTION    0x00C00000u
+#define WS_THICKFRAME 0x00040000u
+#define WS_SYSMENU    0x00080000u
+#define WS_MINIMIZEBOX 0x00020000u
+#define WS_MAXIMIZEBOX 0x00010000u
+#define WS_OVERLAPPEDWINDOW (WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX)
+#define WS_EX_DLGMODALFRAME 0x00000001u
+#define WS_EX_TOOLWINDOW    0x00000080u
+#define WS_EX_LAYERED       0x00080000u
+
+typedef struct { long left, top, right, bottom; } RECT;
+struct window_rects { RECT window, visible, client; };
+
+struct win_data {
+    BOOL canvas_active;
+    BOOL custom_client_caption;
+    BOOL custom_client_border;
+};
+
+struct features {
+    BOOL title_bar;
+    BOOL shadow;
+};
+
+static BOOL IsRectEmpty(const RECT *r) {
+    return r->left >= r->right || r->top >= r->bottom;
+}
+
+static BOOL EqualRect(const RECT *a, const RECT *b) {
+    return a->left == b->left && a->top == b->top && a->right == b->right && a->bottom == b->bottom;
+}
+
+static void update_custom_client_frame(struct win_data *data, const struct window_rects *rects) {
+    if (IsRectEmpty(&rects->window)) {
+        data->custom_client_caption = FALSE;
+        data->custom_client_border = FALSE;
+        return;
+    }
+    data->custom_client_caption = rects->client.top <= rects->window.top;
+    data->custom_client_border = rects->client.left <= rects->window.left ||
+                                 rects->client.right >= rects->window.right ||
+                                 rects->client.bottom >= rects->window.bottom;
+}
+
+static struct features get_features(UINT style, UINT ex_style) {
+    struct features wf = { FALSE, FALSE };
+    if ((style & WS_CAPTION) == WS_CAPTION && !(ex_style & WS_EX_LAYERED)) {
+        wf.shadow = TRUE;
+        wf.title_bar = TRUE;
+    }
+    if (style & WS_THICKFRAME) wf.shadow = TRUE;
+    else if (ex_style & WS_EX_DLGMODALFRAME) wf.shadow = TRUE;
+    else if ((style & (WS_DLGFRAME | WS_BORDER)) == WS_DLGFRAME) wf.shadow = TRUE;
+    return wf;
+}
+
+static BOOL macdrv_GetWindowStyleMasks(const struct win_data *data, UINT style, UINT ex_style,
+                                       UINT *style_mask, UINT *ex_style_mask) {
+    struct features wf = get_features(style, ex_style);
+    if (data->canvas_active || (data->custom_client_caption && data->custom_client_border))
+        return FALSE;
+    if (wf.title_bar && data->custom_client_caption)
+        wf.title_bar = FALSE;
+    if (wf.shadow && data->custom_client_border)
+        wf.shadow = FALSE;
+    if (!wf.title_bar && !wf.shadow)
+        return FALSE;
+
+    *style_mask = *ex_style_mask = 0;
+    if (wf.title_bar) {
+        *style_mask |= WS_CAPTION;
+        *ex_style_mask |= WS_EX_TOOLWINDOW;
+    }
+    if (wf.shadow) {
+        *style_mask |= WS_DLGFRAME | WS_THICKFRAME;
+        *ex_style_mask |= WS_EX_DLGMODALFRAME;
+    }
+    return TRUE;
+}
+
+/* Models win32u/window.c:get_visible_rect + AdjustWindowRectExForDpi */
+static RECT adjust_window_rect_for_dpi(UINT style, UINT ex_style, int dpi) {
+    int scale = dpi / 96; /* 1 for 96 DPI, 2 for 192 DPI */
+    int border = 0;
+    int caption = 0;
+    if (style & WS_THICKFRAME) border += 2 * scale;
+    if ((style & WS_DLGFRAME) || (ex_style & WS_EX_DLGMODALFRAME)) border += 1 * scale;
+    if ((style & WS_CAPTION) == WS_CAPTION) {
+        caption = 24 * scale;
+        /* At 192 DPI (scale=2): border = 3 (1.5*2) -> use exact 3/54 at 192 DPI, 2/27 at 96 DPI */
+    }
+    RECT r = { 0, 0, 0, 0 };
+    if (dpi == 192) {
+        int b = (style & (WS_THICKFRAME | WS_DLGFRAME)) ? 3 : 0;
+        int c = ((style & WS_CAPTION) == WS_CAPTION) ? 51 : 0;
+        r.left = -b;
+        r.top = -(b + c);
+        r.right = b;
+        r.bottom = b;
+    } else {
+        int b = (style & (WS_THICKFRAME | WS_DLGFRAME)) ? 2 : 0;
+        int c = ((style & WS_CAPTION) == WS_CAPTION) ? 25 : 0;
+        r.left = -b;
+        r.top = -(b + c);
+        r.right = b;
+        r.bottom = b;
+    }
+    (void)border;
+    (void)caption;
+    return r;
+}
+
+static RECT get_visible_rect(const struct win_data *data, const struct window_rects *rects,
+                             UINT style, UINT ex_style, int dpi) {
+    if (EqualRect(&rects->window, &rects->client))
+        return rects->window;
+    UINT style_mask = 0, ex_style_mask = 0;
+    if (!macdrv_GetWindowStyleMasks(data, style, ex_style, &style_mask, &ex_style_mask))
+        return rects->window;
+    RECT adj = adjust_window_rect_for_dpi(style & style_mask, ex_style & ex_style_mask, dpi);
+    RECT vis = {
+        rects->window.left   - adj.left,
+        rects->window.top    - adj.top,
+        rects->window.right  - adj.right,
+        rects->window.bottom - adj.bottom,
+    };
+    return vis;
+}
+
+/* Models wineserver/window.c:is_point_in_window */
+static bool is_point_in_window(const RECT *visible_rect, long x, long y) {
+    return x >= visible_rect->left && x < visible_rect->right &&
+           y >= visible_rect->top && y < visible_rect->bottom;
+}
+
+int main(void) {
+    const UINT sdl_style = 0x96ca0000u; /* WS_POPUP | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX */
+
+    /* 1. CS2 / Deadlock SDL_app at 192 DPI and 96 DPI, with and without active canvas. */
+    int dpis[2] = { 192, 96 };
+    for (int d = 0; d < 2; d++) {
+        for (int c = 0; c < 2; c++) {
+            struct window_rects rects = {
+                .window = { 0, 0, 1926, 1257 },
+                .client = { 0, 0, 1920, 1200 },
+            };
+            struct win_data wd = { .canvas_active = c };
+            update_custom_client_frame(&wd, &rects);
+            assert(wd.custom_client_caption == TRUE);
+            assert(wd.custom_client_border == TRUE);
+
+            RECT vis = get_visible_rect(&wd, &rects, sdl_style, 0, dpis[d]);
+            assert(vis.left == 0 && vis.top == 0 && vis.right == 1926 && vis.bottom == 1257);
+            assert(rects.client.top - vis.top == 0);
+            assert(rects.client.left - vis.left == 0);
+
+            /* Every point in CS2's top menu bar (y = 0..53, x = 0..1919) and left edge (x = 0..2) hits. */
+            for (long y = 0; y <= 53; y++) {
+                for (long x = 0; x < 1920; x += 17)
+                    assert(is_point_in_window(&vis, x, y));
+                assert(is_point_in_window(&vis, 0, y));
+                assert(is_point_in_window(&vis, 1, y));
+                assert(is_point_in_window(&vis, 2, y));
+                assert(is_point_in_window(&vis, 1919, y));
+            }
+        }
+    }
+
+    /* 2a. Standard decorated WS_OVERLAPPEDWINDOW in windowed mode (canvas_active = false). */
+    {
+        struct window_rects rects = {
+            .window = { 100, 100, 2026, 1357 },
+            .client = { 103, 154, 2023, 1354 },
+        };
+        struct win_data wd = { .canvas_active = FALSE };
+        update_custom_client_frame(&wd, &rects);
+        assert(wd.custom_client_caption == FALSE);
+        assert(wd.custom_client_border == FALSE);
+
+        RECT vis = get_visible_rect(&wd, &rects, WS_OVERLAPPEDWINDOW, 0, 192);
+        assert(EqualRect(&vis, &rects.client));
+    }
+
+    /* 2b. Standard WS_OVERLAPPEDWINDOW with canvas_active = true covers y = 0..53. */
+    {
+        struct window_rects rects = {
+            .window = { -3, -54, 1923, 1203 },
+            .client = {  0,   0, 1920, 1200 },
+        };
+        struct win_data wd = { .canvas_active = TRUE };
+        update_custom_client_frame(&wd, &rects);
+        RECT vis = get_visible_rect(&wd, &rects, WS_OVERLAPPEDWINDOW, 0, 192);
+        assert(vis.left == -3 && vis.top == -54 && vis.right == 1923 && vis.bottom == 1203);
+        for (long y = 0; y <= 53; y++)
+            assert(is_point_in_window(&vis, 960, y));
+    }
+
+    /* 3. Partial custom-caption window (client.top == window.top, client.left == window.left + 3). */
+    {
+        struct window_rects rects = {
+            .window = { 100, 100, 2026, 1303 },
+            .client = { 103, 100, 2023, 1300 },
+        };
+        struct win_data wd = { .canvas_active = FALSE };
+        update_custom_client_frame(&wd, &rects);
+        assert(wd.custom_client_caption == TRUE);
+        assert(wd.custom_client_border == FALSE);
+
+        UINT sm = 0, exm = 0;
+        assert(macdrv_GetWindowStyleMasks(&wd, WS_OVERLAPPEDWINDOW, 0, &sm, &exm) == TRUE);
+        assert((sm & WS_CAPTION) != WS_CAPTION);
+        assert((sm & (WS_DLGFRAME | WS_THICKFRAME)) == (WS_DLGFRAME | WS_THICKFRAME));
+
+        RECT vis = get_visible_rect(&wd, &rects, WS_OVERLAPPEDWINDOW, 0, 192);
+        /* Strips only the 3 px border, NOT the 51 px caption. */
+        assert(vis.left == 103 && vis.top == 103 && vis.right == 2023 && vis.bottom == 1300);
+    }
+
+    return 0;
+}
+"""
+        c_file = Path(self.tmp.name) / "test_visible_rect.c"
+        bin_file = Path(self.tmp.name) / "test_visible_rect"
+        c_file.write_text(harness)
+        subprocess.run(["/usr/bin/clang", "-Wall", "-Wextra", "-Werror", str(c_file), "-o", str(bin_file)], check=True)
+        subprocess.run([str(bin_file)], check=True)
+
 
 if __name__ == "__main__":
     unittest.main()

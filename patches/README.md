@@ -450,6 +450,13 @@ and colliding with DXMT's native macOS fullscreen Space):
   using `window_rect_from_client` (with `data->rects.client` passed to `restoreCanvasFrame:`) so
   `SDL_app` windows keeping `WS_CAPTION` + custom `WM_NCCALCSIZE` map `ClientToScreen(0, 0)` to
   `(0, 0)` across all resolutions and DPI scales.
+- Prevents `macdrv_GetWindowStyleMasks` (`window.c`) from subtracting `WS_CAPTION` /
+  `WS_THICKFRAME` decoration insets off `win->visible_rect` when a v1 fullscreen canvas is active
+  (lock-free `macdrv_cocoa_window_canvas_active` on `WineWindow`) or when custom `WM_NCCALCSIZE`
+  already placed `rects.client` over the caption/border (`update_custom_client_frame`), refreshes
+  `visible_rect` via `SWP_FRAMECHANGED` on canvas transitions, and guards top-level
+  `macdrv_set_view_frame` while a canvas is active so CS2's top menu bar (`y = 0..53`) remains
+  clickable without disturbing normal decorated windows.
 
 `wine-nsiproxy-iflist-cache.patch`: caches macOS `sysctl(NET_RT_IFLIST, 0)` and
 `if_list` refreshes for 1 second (`WINE_UNCACHED_IFINFO=1` opts out) in

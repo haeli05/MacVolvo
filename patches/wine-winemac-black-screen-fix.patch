@@ -2,7 +2,7 @@ diff --git a/dlls/winemac.drv/cocoa_app.h b/dlls/winemac.drv/cocoa_app.h
 index 4da4676..4d33068 100644
 --- a/dlls/winemac.drv/cocoa_app.h
 +++ b/dlls/winemac.drv/cocoa_app.h
-@@ -160,6 +160,7 @@ enum {
+@@ -160,6 +160,7 @@ - (NSPoint) flippedMouseLocation:(NSPoint)point;
      - (WineWindow*) frontWineWindow;
      - (void) adjustWindowLevels;
      - (void) updateFullscreenWindows;
@@ -72,13 +72,13 @@ diff --git a/dlls/winemac.drv/cocoa_v1.h b/dlls/winemac.drv/cocoa_v1.h
 index bc67bcf..4e47f59 100644
 --- a/dlls/winemac.drv/cocoa_v1.h
 +++ b/dlls/winemac.drv/cocoa_v1.h
-@@ -27,3 +27,4 @@ void macdrv_v1_canvas_hold_restore(WineWindow *window);
+@@ -27,3 +27,4 @@
  void macdrv_v1_canvas_app_resigned(void);
  void macdrv_v1_canvas_app_activated(void);
  void macdrv_v1_canvas_deminiaturized(WineWindow *window);
 +void macdrv_v1_canvas_window_closing(WineWindow *window);
 diff --git a/dlls/winemac.drv/cocoa_v1.m b/dlls/winemac.drv/cocoa_v1.m
-index 4561f52..d982b6d 100644
+index 4561f52..8db843c 100644
 --- a/dlls/winemac.drv/cocoa_v1.m
 +++ b/dlls/winemac.drv/cocoa_v1.m
 @@ -21,6 +21,7 @@ @interface OWCanvas : NSObject {
@@ -106,7 +106,7 @@ index 4561f52..d982b6d 100644
  @end
  
  /* Overlay presentation window. Wine's own window is always composited by the
-@@ -120,6 +128,22 @@ static void record(WineWindow *window, const char *event) {
+@@ -120,6 +128,23 @@ static void record(WineWindow *window, const char *event) {
      fclose(file);
  }
  
@@ -117,6 +117,7 @@ index 4561f52..d982b6d 100644
 +    for (NSWindow *candidate in NSApp.windows) {
 +        if (![candidate isKindOfClass:WineWindow.class]) continue;
 +        OWCanvas *state = canvas((WineWindow *)candidate);
++        [(WineWindow *)candidate setCanvasActiveAtomic:(state && state->active)];
 +        if (state && (state->active || state->requested)) count++;
 +    }
 +    __atomic_store_n(&canvas_claim_count, count, __ATOMIC_RELEASE);
@@ -129,7 +130,7 @@ index 4561f52..d982b6d 100644
  BOOL macdrv_v1_canvas_active(WineWindow *window) {
      OWCanvas *state = canvas(window);
      return state && state->active;
-@@ -297,6 +321,10 @@ static void updateLayers(WineWindow *window, OWCanvas *state) {
+@@ -297,6 +322,10 @@ static void updateLayers(WineWindow *window, OWCanvas *state) {
          pixelScale = scale*backing/retina;
      for (NSView *view in state->client.subviews) {
          if (![view.layer isKindOfClass:CAMetalLayer.class]) continue;
@@ -140,7 +141,7 @@ index 4561f52..d982b6d 100644
          CAMetalLayer *layer = (CAMetalLayer *)view.layer;
          // Render the final enlargement at display pixels, rather than leaving
          // Core Animation to magnify a low-resolution finished drawable.
-@@ -318,6 +346,24 @@ static void updateLayers(WineWindow *window, OWCanvas *state) {
+@@ -318,6 +347,24 @@ static void updateLayers(WineWindow *window, OWCanvas *state) {
      }
  }
  
@@ -165,7 +166,7 @@ index 4561f52..d982b6d 100644
  void macdrv_v1_canvas_layout(WineWindow *window) {
      OWCanvas *state = canvas(window);
      if (!state || !state->active || state->layingOut) return;
-@@ -325,6 +371,7 @@ void macdrv_v1_canvas_layout(WineWindow *window) {
+@@ -325,6 +372,7 @@ void macdrv_v1_canvas_layout(WineWindow *window) {
      NSRect frame = [window contentRectForFrameRect:window.frame];
      [[WineApplicationController sharedController] flipRect:&frame];
      state->physical = cgrect_win_from_mac(NSRectToCGRect(frame));
@@ -173,7 +174,7 @@ index 4561f52..d982b6d 100644
      double retina = retina_on ? 2.0 : 1.0;
      double width = root.frame.size.width, height = root.frame.size.height;
      NSSize logical = NSMakeSize(state->pixels.width/retina, state->pixels.height/retina);
-@@ -338,10 +385,13 @@ void macdrv_v1_canvas_layout(WineWindow *window) {
+@@ -338,10 +386,13 @@ void macdrv_v1_canvas_layout(WineWindow *window) {
      [state->client setAutoresizingMask:NSViewNotSizable];
      [state->client setFrame:NSMakeRect(0, 0, logical.width, logical.height)];
      [window setBackgroundColor:NSColor.blackColor];
@@ -187,7 +188,7 @@ index 4561f52..d982b6d 100644
      state->layingOut = NO;
  }
  
-@@ -349,8 +399,9 @@ CGRect macdrv_v1_canvas_frame(WineWindow *window, CGRect physical) {
+@@ -349,8 +400,9 @@ CGRect macdrv_v1_canvas_frame(WineWindow *window, CGRect physical) {
      OWCanvas *state = canvas(window);
      if (!state || !state->active) return physical;
      state->physical = physical;
@@ -199,17 +200,18 @@ index 4561f52..d982b6d 100644
  }
  
  void macdrv_v1_canvas_restore(WineWindow *window) {
-@@ -381,7 +432,9 @@ void macdrv_v1_canvas_transition(WineWindow *window, BOOL entering) {
+@@ -381,7 +433,10 @@ void macdrv_v1_canvas_transition(WineWindow *window, BOOL entering) {
          state->savedBackground = [window.backgroundColor retain];
      }
      state->active = entering;
++    [window setCanvasActiveAtomic:entering];
 +    updateCanvasClaimCount();
      if (entering) {
 +        [window setMask:CGRectZero];
          [window setMovable:NO];
          [window setMovableByWindowBackground:NO];
          macdrv_v1_canvas_layout(window);
-@@ -406,12 +459,13 @@ CGPoint macdrv_v1_canvas_point(WineWindow *window, CGPoint point, BOOL to_physic
+@@ -406,12 +461,13 @@ CGPoint macdrv_v1_canvas_point(WineWindow *window, CGPoint point, BOOL to_physic
      if (!isfinite(scale) || scale <= 0) return point;
      double pad_x = (state->physical.size.width-state->pixels.width*scale)/2;
      double pad_y = (state->physical.size.height-state->pixels.height*scale)/2;
@@ -228,7 +230,7 @@ index 4561f52..d982b6d 100644
  }
  
  double macdrv_v1_canvas_scale(WineWindow *window) {
-@@ -557,6 +611,11 @@ static void requestTransition(WineWindow *window, OWCanvas *state) {
+@@ -557,6 +613,11 @@ static void requestTransition(WineWindow *window, OWCanvas *state) {
          record(window, "fullscreen_held");
          return;
      }
@@ -240,7 +242,7 @@ index 4561f52..d982b6d 100644
      [window setCollectionBehavior:(window.collectionBehavior | NSWindowCollectionBehaviorFullScreenPrimary)
                                     & ~NSWindowCollectionBehaviorFullScreenAuxiliary];
      [window toggleFullScreen:nil];
-@@ -615,11 +674,22 @@ void macdrv_v1_canvas_settled(WineWindow *window) {
+@@ -615,11 +676,23 @@ void macdrv_v1_canvas_settled(WineWindow *window) {
      if (state->requested != state->active) requestTransition(window, state);
  }
  
@@ -249,6 +251,7 @@ index 4561f52..d982b6d 100644
 +    if (!state) return;
 +    overlayDetach(window, state);
 +    state->active = NO;
++    [window setCanvasActiveAtomic:NO];
 +    state->requested = NO;
 +    state->transitioning = NO;
 +    updateCanvasClaimCount();
@@ -263,7 +266,7 @@ index 4561f52..d982b6d 100644
      if (!state->active) overlayDetach(window, state);
      record(window, "fullscreen_transition_failed");
  }
-@@ -644,6 +714,7 @@ void macdrv_v1_canvas_failed(WineWindow *window) {
+@@ -644,6 +717,7 @@ void macdrv_v1_canvas_failed(WineWindow *window) {
          NSSize previous = state->pixels;
          if (supported) state->pixels = NSMakeSize(width, height);
          state->requested = enable != 0;
@@ -272,19 +275,30 @@ index 4561f52..d982b6d 100644
          // A new resolution in fullscreen: Wine's rectangle follows the canvas.
          if (!NSEqualSizes(previous, state->pixels) && macdrv_v1_canvas_owns_frame(window))
 diff --git a/dlls/winemac.drv/cocoa_window.h b/dlls/winemac.drv/cocoa_window.h
-index 736ede2..60f02a1 100644
+index 736ede2..73d860f 100644
 --- a/dlls/winemac.drv/cocoa_window.h
 +++ b/dlls/winemac.drv/cocoa_window.h
-@@ -118,5 +118,7 @@
+@@ -87,6 +87,9 @@ @interface WineWindow : NSPanel <NSWindowDelegate>
+     BOOL fakingClose;
+ 
+     CAShapeLayer* contentViewMaskLayer;
++
++@package
++    int canvasActiveAtomic;
+ }
+ 
+ @property (retain, readonly, nonatomic) WineEventQueue* queue;
+@@ -118,5 +121,8 @@ - (void) updateForCursorClipping;
      - (void) postCanvasFrame;
  
      - (void) setRetinaMode:(BOOL)mode;
 +    - (void) setMask:(CGRect)rect;
 +    - (void) windowDidDrawContent;
++    - (void) setCanvasActiveAtomic:(BOOL)active;
  
  @end
 diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
-index 593fb47..a7b063b 100644
+index 593fb47..253e238 100644
 --- a/dlls/winemac.drv/cocoa_window.m
 +++ b/dlls/winemac.drv/cocoa_window.m
 @@ -713,6 +713,12 @@ - (WineMetalView*) newMetalViewWithDevice:(id<MTLDevice>)device
@@ -401,7 +415,37 @@ index 593fb47..a7b063b 100644
          macdrv_v1_canvas_transition(self, TRUE);
          nonFullscreenFrame = self.wine_fractionalFrame;
      }
-@@ -3716,7 +3763,7 @@ void macdrv_hide_cocoa_window(macdrv_window w)
+@@ -3560,6 +3607,11 @@ - (BOOL) wantsPeriodicDraggingUpdates
+         return NO;
+     }
+ 
++    - (void) setCanvasActiveAtomic:(BOOL)active
++    {
++        __atomic_store_n(&canvasActiveAtomic, active ? 1 : 0, __ATOMIC_RELEASE);
++    }
++
+ @end
+ 
+ 
+@@ -3616,6 +3668,17 @@ void macdrv_destroy_cocoa_window(macdrv_window w)
+     return window.hwnd;
+ }
+ 
++/***********************************************************************
++ *              macdrv_cocoa_window_canvas_active
++ *
++ * Thread-safe query of whether the fullscreen canvas is active on w.
++ */
++bool macdrv_cocoa_window_canvas_active(macdrv_window w)
++{
++    WineWindow* window = (WineWindow*)w;
++    return window && __atomic_load_n(&window->canvasActiveAtomic, __ATOMIC_ACQUIRE) != 0;
++}
++
+ /***********************************************************************
+  *              macdrv_set_cocoa_window_features
+  *
+@@ -3716,7 +3779,7 @@ void macdrv_hide_cocoa_window(macdrv_window w)
   *
   * Move a Cocoa window.
   */
@@ -410,7 +454,7 @@ index 593fb47..a7b063b 100644
  {
      WineWindow* window = (WineWindow*)w;
  
-@@ -3724,7 +3771,8 @@ void macdrv_set_cocoa_window_frame(macdrv_window w, const CGRect* new_frame)
+@@ -3724,7 +3787,8 @@ void macdrv_set_cocoa_window_frame(macdrv_window w, const CGRect* new_frame)
          if (macdrv_v1_canvas_active(window))
          {
              macdrv_v1_canvas_layout(window);
@@ -420,7 +464,7 @@ index 593fb47..a7b063b 100644
          }
          else [window setFrameFromWine:NSRectFromCGRect(cgrect_mac_from_win(*new_frame))];
      });
-@@ -3735,7 +3783,7 @@ void macdrv_set_cocoa_window_frame(macdrv_window w, const CGRect* new_frame)
+@@ -3735,7 +3799,7 @@ void macdrv_set_cocoa_window_frame(macdrv_window w, const CGRect* new_frame)
   *
   * Gets the frame of a Cocoa window.
   */
@@ -429,7 +473,7 @@ index 593fb47..a7b063b 100644
  {
      WineWindow* window = (WineWindow*)w;
  
-@@ -3745,6 +3793,8 @@ void macdrv_get_cocoa_window_frame(macdrv_window w, CGRect* out_frame)
+@@ -3745,6 +3809,8 @@ void macdrv_get_cocoa_window_frame(macdrv_window w, CGRect* out_frame)
          frame = [window contentRectForFrameRect:[window wine_fractionalFrame]];
          [[WineApplicationController sharedController] flipRect:&frame];
          *out_frame = macdrv_v1_canvas_frame(window, cgrect_win_from_mac(NSRectToCGRect(frame)));
@@ -438,7 +482,22 @@ index 593fb47..a7b063b 100644
      });
  }
  
-@@ -4174,6 +4224,9 @@ void macdrv_view_release_metal_view(macdrv_metal_view v)
+@@ -4005,6 +4071,14 @@ void macdrv_set_view_frame(macdrv_view v, CGRect rect)
+     if (CGRectIsNull(rect)) rect = CGRectZero;
+ 
+     OnMainThreadAsync(^{
++        WineWindow* window = (WineWindow*)[view window];
++        if ([window isKindOfClass:[WineWindow class]] && macdrv_v1_canvas_active(window) &&
++            [view superview] == [window contentView])
++        {
++            macdrv_v1_canvas_layout(window);
++            return;
++        }
++
+         NSRect newFrame = NSRectFromCGRect(cgrect_mac_from_win(rect));
+         NSRect oldFrame = [view frame];
+ 
+@@ -4174,6 +4248,9 @@ void macdrv_view_release_metal_view(macdrv_metal_view v)
  {
      WineMetalView* view = (WineMetalView*)v;
      OnMainThread(^{
@@ -498,11 +557,24 @@ index fab4e1b..fda046a 100644
      macdrv_reset_device_metrics();
  
      return ret;
+diff --git a/dlls/winemac.drv/macdrv.h b/dlls/winemac.drv/macdrv.h
+index 5735ff7..8c69cc0 100644
+--- a/dlls/winemac.drv/macdrv.h
++++ b/dlls/winemac.drv/macdrv.h
+@@ -194,6 +194,8 @@ extern BOOL macdrv_SystemParametersInfo(UINT action, UINT int_param, void *ptr_p
+     unsigned int        per_pixel_alpha : 1;    /* is window using per-pixel alpha? */
+     unsigned int        minimized : 1;          /* is window minimized? */
+     unsigned int        fullscreen : 1;         /* is the window visible rect fullscreen? (unrelated to native AppKit/Cocoa fullscreen) */
++    unsigned int        custom_client_caption : 1; /* WM_NCCALCSIZE placed client.top <= window.top */
++    unsigned int        custom_client_border : 1;  /* WM_NCCALCSIZE extended client to left/right/bottom window edge */
+ 
+     /* CW HACK 22435 */
+     CFMutableArrayRef   d3dmetal_client_surfaces;
 diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
-index 5845bef..2d45bf5 100644
+index 5845bef..d4c1074 100644
 --- a/dlls/winemac.drv/macdrv_cocoa.h
 +++ b/dlls/winemac.drv/macdrv_cocoa.h
-@@ -149,6 +149,8 @@ extern bool retina_on;       /* Whether Retina mode is currently active (enabled
+@@ -149,6 +149,8 @@
  extern bool enable_app_nap;
  extern bool mouselook_allowed;  /* This process may use mouselook (WINEMAC_MOUSELOOK lists its exe). */
  extern char mouselook_process[64];
@@ -511,7 +583,7 @@ index 5845bef..2d45bf5 100644
  
  static inline CGRect cgrect_mac_from_win(CGRect rect)
  {
-@@ -454,6 +456,7 @@ typedef struct macdrv_event {
+@@ -454,6 +456,7 @@ static inline unsigned long long macdrv_stat_clock(void)
              bool    fullscreen;
              bool    in_resize;
              bool    skip_size_move_loop;
@@ -519,7 +591,7 @@ index 5845bef..2d45bf5 100644
          }                                           window_frame_changed;
          struct {
              unsigned long   serial;
-@@ -564,8 +567,8 @@ extern void macdrv_set_cocoa_window_title(macdrv_window w, const UniChar* title,
+@@ -564,8 +567,9 @@ extern void macdrv_set_cocoa_window_title(macdrv_window w, const UniChar* title,
  extern void macdrv_order_cocoa_window(macdrv_window w, macdrv_window prev,
          macdrv_window next, bool activate);
  extern void macdrv_hide_cocoa_window(macdrv_window w);
@@ -527,6 +599,7 @@ index 5845bef..2d45bf5 100644
 -extern void macdrv_get_cocoa_window_frame(macdrv_window w, CGRect* out_frame);
 +extern void macdrv_set_cocoa_window_frame(macdrv_window w, const CGRect* new_frame, const CGRect* client_frame);
 +extern void macdrv_get_cocoa_window_frame(macdrv_window w, CGRect* out_frame, bool* is_canvas);
++extern bool macdrv_cocoa_window_canvas_active(macdrv_window w);
  extern void macdrv_set_cocoa_parent_window(macdrv_window w, macdrv_window parent);
  extern void macdrv_window_set_color_image(macdrv_window w, CGImageRef image, CGRect rect, CGRect dirty);
  extern void macdrv_window_set_shape_image(macdrv_window w, CGImageRef image);
@@ -587,10 +660,45 @@ index 8f0dbed..63a18d0 100644
      if (len && len < MAX_PATH)
      {
 diff --git a/dlls/winemac.drv/window.c b/dlls/winemac.drv/window.c
-index 6e09399..012d787 100644
+index 6e09399..26f0687 100644
 --- a/dlls/winemac.drv/window.c
 +++ b/dlls/winemac.drv/window.c
-@@ -817,9 +817,20 @@ RGNDATA *get_region_data(HRGN hrgn, HDC hdc_lptodp)
+@@ -160,11 +160,25 @@ static struct macdrv_window_features get_cocoa_window_features(struct macdrv_win
+     }
+ 
+     wf = get_window_features_for_style(style, ex_style, data->shaped);
+-    if (wf.title_bar && is_custom_frame_app())
++    if (wf.title_bar && (data->custom_client_caption || is_custom_frame_app()))
+         wf.title_bar = wf.close_button = wf.minimize_button = wf.maximize_button = FALSE;
+     return wf;
+ }
+ 
++static void update_custom_client_frame(struct macdrv_win_data *data, const struct window_rects *rects)
++{
++    if (IsRectEmpty(&rects->window))
++    {
++        data->custom_client_caption = FALSE;
++        data->custom_client_border = FALSE;
++        return;
++    }
++    data->custom_client_caption = rects->client.top <= rects->window.top;
++    data->custom_client_border = rects->client.left <= rects->window.left ||
++                                 rects->client.right >= rects->window.right ||
++                                 rects->client.bottom >= rects->window.bottom;
++}
++
+ 
+ /*******************************************************************
+  *              can_window_become_foreground
+@@ -607,6 +621,7 @@ static struct macdrv_win_data *macdrv_create_win_data(HWND hwnd, const struct wi
+ 
+     if (!(data = alloc_win_data(hwnd))) return NULL;
+     data->rects = *rects;
++    update_custom_client_frame(data, rects);
+ 
+     if (parent == NtUserGetDesktopWindow())
+     {
+@@ -817,9 +832,20 @@ RGNDATA *get_region_data(HRGN hrgn, HDC hdc_lptodp)
   *
   * Synchronize the Mac window position with the Windows one
   */
@@ -611,7 +719,7 @@ index 6e09399..012d787 100644
  
      if (data->cocoa_window)
      {
-@@ -829,7 +840,7 @@ static void sync_window_position(struct macdrv_win_data *data, UINT swp_flags, c
+@@ -829,7 +855,7 @@ static void sync_window_position(struct macdrv_win_data *data, UINT swp_flags, c
          if (frame.size.width < 1 || frame.size.height < 1)
              frame.size.width = frame.size.height = 1;
  
@@ -620,7 +728,7 @@ index 6e09399..012d787 100644
      }
  
      if (old_rects &&
-@@ -1560,9 +1571,11 @@ UINT macdrv_ShowWindow(HWND hwnd, INT cmd, RECT *rect, UINT swp)
+@@ -1560,9 +1586,11 @@ UINT macdrv_ShowWindow(HWND hwnd, INT cmd, RECT *rect, UINT swp)
          thread_data->current_event->type != WINDOW_DID_UNMINIMIZE)
          goto done;
  
@@ -634,7 +742,52 @@ index 6e09399..012d787 100644
      TRACE("rect %s -> %s\n", wine_dbgstr_cgrect(frame), wine_dbgstr_rect(rect));
      swp &= ~(SWP_NOMOVE | SWP_NOCLIENTMOVE | SWP_NOSIZE | SWP_NOCLIENTSIZE);
  
-@@ -1834,7 +1847,8 @@ void macdrv_window_frame_changed(HWND hwnd, const macdrv_event *event)
+@@ -1671,6 +1699,7 @@ BOOL macdrv_WindowPosChanging(HWND hwnd, UINT swp_flags, BOOL shaped, const stru
+ 
+     if (!data && !(data = macdrv_create_win_data(hwnd, rects))) return FALSE; /* use default surface */
+     data->shaped = shaped;
++    update_custom_client_frame(data, rects);
+ 
+     ret = !!data->cocoa_window; /* use default surface if we don't have a window */
+     release_win_data(data);
+@@ -1685,14 +1714,33 @@ BOOL macdrv_WindowPosChanging(HWND hwnd, UINT swp_flags, BOOL shaped, const stru
+ BOOL macdrv_GetWindowStyleMasks(HWND hwnd, UINT style, UINT ex_style, UINT *style_mask, UINT *ex_style_mask)
+ {
+     struct macdrv_window_features wf = get_window_features_for_style(style, ex_style, FALSE);
++    struct macdrv_win_data *data;
++    BOOL canvas_active = FALSE, custom_caption = FALSE, custom_border = FALSE;
+ 
+     /* CW HACK 16933: No Cocoa window decorations for the Quicken main window. */
+     if (is_main_quicken_window(hwnd)) return FALSE;
+-    /* Soju: custom-frame apps keep their caption inside the client area. */
+-    if (wf.title_bar && is_custom_frame_app())
++
++    if ((data = get_win_data(hwnd)))
++    {
++        canvas_active = data->cocoa_window && macdrv_cocoa_window_canvas_active(data->cocoa_window);
++        custom_caption = data->custom_client_caption;
++        custom_border = data->custom_client_border;
++        release_win_data(data);
++    }
++
++    if (canvas_active || (custom_caption && custom_border))
++        return FALSE;
++
++    /* Soju / custom WM_NCCALCSIZE: apps that place their client area over the title bar
++     * keep their caption inside the client area. */
++    if (wf.title_bar && (custom_caption || is_custom_frame_app()))
+         wf.title_bar = wf.close_button = wf.minimize_button = wf.maximize_button = FALSE;
++    if (wf.shadow && custom_border)
++        wf.shadow = FALSE;
++    if (!wf.title_bar && !wf.shadow)
++        return FALSE;
+ 
+-    *style_mask = ex_style = 0;
++    *style_mask = *ex_style_mask = 0;
+     if (wf.title_bar)
+     {
+         *style_mask |= WS_CAPTION;
+@@ -1834,7 +1882,8 @@ void macdrv_window_frame_changed(HWND hwnd, const macdrv_event *event)
            event->window_frame_changed.fullscreen, event->window_frame_changed.in_resize);
  
      rect = rect_from_cgrect(event->window_frame_changed.frame);
@@ -644,3 +797,36 @@ index 6e09399..012d787 100644
      width = rect.right - rect.left;
      height = rect.bottom - rect.top;
  
+@@ -1853,13 +1902,30 @@ void macdrv_window_frame_changed(HWND hwnd, const macdrv_event *event)
+               data->rects.window.bottom - data->rects.window.top, width, height);
+ 
+     being_dragged = data->drag_event != NULL;
++    if (event->window_frame_changed.canvas)
++    {
++        if (data->rects.visible.left > data->rects.client.left ||
++            data->rects.visible.top > data->rects.client.top ||
++            data->rects.visible.right < data->rects.client.right ||
++            data->rects.visible.bottom < data->rects.client.bottom ||
++            !EqualRect(&data->rects.visible, &data->rects.window))
++            flags |= SWP_FRAMECHANGED;
++    }
++    else if (!data->custom_client_caption && !data->custom_client_border &&
++             !EqualRect(&data->rects.window, &data->rects.client) &&
++             EqualRect(&data->rects.visible, &data->rects.window))
++    {
++        flags |= SWP_FRAMECHANGED;
++    }
+     release_win_data(data);
+ 
+     if (event->window_frame_changed.fullscreen)
+         flags |= SWP_NOSENDCHANGING;
+-    if (!(flags & SWP_NOSIZE) || !(flags & SWP_NOMOVE))
++    if (!(flags & SWP_NOSIZE) || !(flags & SWP_NOMOVE) || (flags & SWP_FRAMECHANGED))
+     {
+-        bool send_sizemove = !event->window_frame_changed.in_resize && !being_dragged && !event->window_frame_changed.skip_size_move_loop;
++        bool send_sizemove = (!(flags & SWP_NOSIZE) || !(flags & SWP_NOMOVE)) &&
++                             !event->window_frame_changed.in_resize && !being_dragged &&
++                             !event->window_frame_changed.skip_size_move_loop;
+         if (send_sizemove)
+             send_message(hwnd, WM_ENTERSIZEMOVE, 0, 0);
+         NtUserSetRawWindowPos(hwnd, rect, flags, FALSE);
