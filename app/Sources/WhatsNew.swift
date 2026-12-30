@@ -1,15 +1,15 @@
 // Offline release notes, also available from Help.
 enum WhatsNew {
-    static let version="1.7.4"
-    static let announcement="We have been banned on r/macgaming! Crossover mods hates us for giving this away for free while their $100/y bloatware can't shoot without lag. Share with your friends"
+    static let version="1.7.5"
+    static let announcement="Heads up: MacVolvo v2 is transitioning to Mast. Also, if our Apple Developer account expires in February, future packages won't be Apple-signed and updates will continue to ship directly on GitHub Releases."
     static let items:[(symbol:String, title:String, detail:String)]=[
-        ("menubar.rectangle","CS2 top menu bar click & hover fix",
-         "Stops winemac.drv from stripping a 54-pixel Win32 caption inset off win->visible_rect on custom-WM_NCCALCSIZE SDL_app and active fullscreen canvas windows, restoring clicks and hovers across Counter-Strike 2's entire top navigation bar while preserving v1.7.3's Deadlock menu alignment and decorated windowed apps."),
-        ("cursorarrow.click.2","Deadlock in-game menu click offset fix",
-         "Aligns v1 fullscreen canvas frames to the Win32 client rect instead of the titlebar-inset visible rect in winemac.drv (window_rect_from_client), eliminating the ~24 px downward click offset in Deadlock's in-game menus across all resolutions and DPI scales."),
-        ("display.trianglebadge.exclamationmark","Deadlock black screen & notched MacBook pointer fix",
-         "Includes v1.7.2's Retina-to-1x Mode 72 display-capture fix, native fullscreen window-level and Metal view hardening, winemetal.so main-thread ordering, and monitor-origin canvas anchoring on notched MacBooks."),
-        ("bolt.shield.fill","Steam 0x3008, late-game freezes, 8/16 GB RAM & 6v6 audio fixes",
-         "Includes v1.7.2–v1.7: Steam startup error 0x3008 loopback PID fix, late-game Deadlock freeze and 512k+ IOGPU fault fix, 256 MB Metal shader archive cap, unified-memory overhaul (-63% DXMT buffer overhead), Deadlock 6v6 teamfight audio fix, Steam Overlay SwapDeviceContextState fix, clean Cmd+Q shutdown, and v1.6's Fraunces UI and APFS free-space fix."),
+        ("arrow.triangle.2.circlepath.circle","Roadmap: Transitioning to Mast for v2 & February signing notice",
+         "We are transitioning MacVolvo's runtime to Mast for v2. If our Apple Developer account expires in February, we won't be able to Developer ID–sign or notarize packages afterward; updates will continue to ship on GitHub Releases."),
+        ("speedometer","Source 2 D3D11 deferred-context & state-reset optimizations",
+         "Brings bound-slot MarkDynamicBufferDirty, zero-Rc Map/Unmap/UpdateSubresource1 fast paths, and an O(1)-clear GenerationPtrMap to MTLD3D11DeferredContext, plus O(bound) bitmask clearState() and D3D11ContextState::reset() so command-list teardown stops wiping ~96 KB of empty slots."),
+        ("cpu","SRWLOCK shared PSO cache & per-encoder Metal useResources coalescing",
+         "Upgrades PipelineCache locks to native Win32 SRWLOCK-backed dxmt::shared_mutex for concurrent deferred-context L2 PSO hits without condition-variable stalls, deduplicates dummy_cbuffer_ residency per encoder, and coalesces Metal useResources calls across intervening buffer binds in winemetal.so."),
+        ("bolt.shield.fill","Includes all v1.7.4–v1.7 fixes",
+         "Includes v1.7.4's CS2 top menu bar click fix, v1.7.3's Deadlock in-game menu alignment fix, Steam 0x3008 loopback PID fix, Deadlock black-screen fix, late-game 5–8 s freeze and 512k+ IOGPU fault fixes, 8/16 GB unified-memory overhaul (-63% DXMT buffer overhead), Deadlock 6v6 audio fix, Steam Overlay fix, and clean Cmd+Q shutdown."),
     ]
 }

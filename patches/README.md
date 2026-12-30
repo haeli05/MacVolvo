@@ -309,6 +309,33 @@ configuration/fullscreen transitions and `winemac.drv` view/window operations:
   strict FIFO order behind `OnMainThreadAsync` (`macdrv_set_view_superview`, `macdrv_set_view_frame`,
   `macdrv_set_view_hidden`, `macdrv_order_cocoa_window`).
 
+`dxmt-source2-deferred-and-residency-opt.patch` eliminates Source 2 (`deadlock.exe` + `cs2.exe`)
+deferred-context, command-list state-reset, L2 PSO lock, and per-encoder residency bottlenecks:
+- **Deferred-context hot-path parity & zero-alloc dynamic maps** (`d3d11_context_impl.cpp`,
+  `d3d11_context_imm.cpp`, `d3d11_context_def.cpp`): lifts `MarkDynamicBufferDirty` (`DXMT_FAST_MAP_DIRTY=0`
+  disables) into `MTLD3D11DeviceContextImplBase` so `MTLD3D11DeferredContext::Map(WRITE_DISCARD)`
+  no longer dirties all 84 CB and 768 SRV slots; uses non-owning `GetDynamicBufferPtr` and raw
+  `DynamicBuffer *` in `MapDynamicBuffer` with a trivially destructible suballocation lambda;
+  adds a lock-free `Unmap` early return and `UpdateSubresource`/`UpdateSubresource1` fast paths;
+  and replaces `std::unordered_map` in `DeferredContextInternalState` with an open-addressed
+  generation-stamped `GenerationPtrMap` for O(1) zero-heap-churn `FinishCommandList` clears.
+- **O(bound) bitmask command-list & D3D11 context state reset** (`dxmt_context.hpp`,
+  `dxmt_context.cpp`, `dxmt_binding_set.hpp`, `d3d11_context_state.hpp`, `d3d11_context_impl.cpp`):
+  tracks bound slot bitmasks in `ArgumentEncodingContext` so `clearState()` (`DXMT_FAST_CLEAR_STATE=0`
+  disables) clears only bound slots instead of zeroing ~96 KB of arrays, and adds `BindingSet::reset()`
+  + `D3D11ContextState::reset()` (`DXMT_FAST_STATE_RESET=0` disables) for `ResetD3D11ContextState()`.
+- **Shared-lock concurrent L2 PSO cache lookups** (`d3d11_pipeline_cache.cpp`): upgrades
+  `PipelineCache::mutex_shares`, `mutex_`, `mutex_gs_`, `mutex_ts_`, and `mutex_cs_` to native
+  Win32 `SRWLOCK`-backed `dxmt::shared_mutex` (avoiding `libc++` `std::shared_mutex`'s mutex +
+  condition-variable contention) with shared-lock hit paths and double-checked unique-lock miss
+  paths so parallel deferred-context worker threads no longer serialize on L2 PSO cache hits.
+- **Per-encoder `dummy_cbuffer_` dedup & `winemetal_unix.c` cross-command `useResources` coalescing**
+  (`dxmt_context.hpp`, `dxmt_context.cpp`, `winemetal_unix.c`): tracks `dummy_cbuffer_residency_`
+  per encoder in `encodeConstantBuffers()`, and adds a 256-entry direct-mapped residency filter plus
+  64-entry `(usage, stages)` coalescing buckets in `encode_render_commands` and
+  `encode_compute_commands` (`DXMT_COALESCE_USERESOURCE=0` disables), flushing strictly before every
+  draw/dispatch/tile-dispatch/barrier/fence/ICB/`EndEncoding` and on command-chunk exit.
+
 ## Wine
 
 These apply to the `sources/wine` subtree of the

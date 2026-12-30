@@ -5,7 +5,7 @@
 A Mac launcher built on [Recall](https://github.com/AsherJN/recall).
 Install Steam, choose your game, and play through Wine and DXMT.
 
-## [⬇ MacVolvo v1.7.4 · DXMT](https://github.com/haeli05/MacVolvo/releases/download/v1.7.4/MacVolvo-1.7.4.dmg)
+## [⬇ MacVolvo v1.7.5 · DXMT](https://github.com/haeli05/MacVolvo/releases/download/v1.7.5/MacVolvo-1.7.5.dmg)
 
 Developer ID signed, Apple notarized and stapled.
 
@@ -14,8 +14,9 @@ Developer ID signed, Apple notarized and stapled.
 [Report a bug](https://github.com/haeli05/MacVolvo/issues) ·
 [Sponsor on GitHub](https://github.com/sponsors/haeli05)
 
-> **v1.7.4.** Fixes Counter-Strike 2's **unclickable top navigation bar** (`macdrv_GetWindowStyleMasks` / `win->visible_rect` custom-`WM_NCCALCSIZE` and active-canvas fix across all resolutions & DPI scales) while keeping `v1.7.3`'s Deadlock in-game menu click alignment — plus everything in `v1.7.2` / `v1.7.1` / `v1.7` (Steam startup error `0x3008` fix, Deadlock black-screen-with-audio fix, notched MacBook canvas origin fix, late-game Deadlock 5–8 s freeze fix, 512k+ IOGPU kernel-fault fix, 8 GB & 16 GB unified-memory overhaul cutting DXMT buffer overhead by **63%**, Deadlock 6v6 teamfight audio fix, Steam Overlay `SwapDeviceContextState` crash fix, clean `Cmd+Q` shutdown, and `v1.6`'s Fraunces UI redesign and APFS free-space fix).
-> Read the [release notes](docs/releases/v1.7.4.md) before downloading.
+> **v1.7.5.** Adds Source 2 (`deadlock.exe` + `cs2.exe`) DXMT deferred-context hot-path parity (`MarkDynamicBufferDirty`, zero-heap-churn `GenerationPtrMap`, fast `Unmap` / `UpdateSubresource1`), `O(bound)` bitmask command-list and context state resets, native Win32 `SRWLOCK` `dxmt::shared_mutex` L2 PSO cache concurrency, and per-encoder `winemetal.so` `useResources` coalescing — plus everything in `v1.7.4`–`v1.6`.
+> **Roadmap & signing notice:** We are transitioning to **[Mast](https://github.com/metalsharp/mast)** for **v2**. If my Apple Developer account expires in February, we won't be able to sign/notarize packages afterward and will continue shipping updates directly on GitHub Releases.
+> Read the [release notes](docs/releases/v1.7.5.md) before downloading.
 >
 > **Support MacVolvo:** [GitHub Sponsors](https://github.com/sponsors/haeli05) · ETH / EVM tokens: `0xF9E02474ae3A1615Aa64B4Ce6B1e9fdA0196358e`
 
@@ -83,7 +84,7 @@ an account you're prepared to take that risk with.
   display before changing in-game video settings.
 - **Steam store/profile flicker:** pages may flicker briefly while loading.
 
-See [v1.7.4 release notes](docs/releases/v1.7.4.md) (and [v1.7.3](docs/releases/v1.7.3.md) / [v1.7.2](docs/releases/v1.7.2.md) / [v1.7.1](docs/releases/v1.7.1.md) / [v1.7](docs/releases/v1.7.md) / [v1.6](docs/releases/v1.6.md) / [v1.5](docs/releases/v1.5.md)) for the current validation limits.
+See [v1.7.5 release notes](docs/releases/v1.7.5.md) (and [v1.7.4](docs/releases/v1.7.4.md) / [v1.7.3](docs/releases/v1.7.3.md) / [v1.7.2](docs/releases/v1.7.2.md) / [v1.7.1](docs/releases/v1.7.1.md) / [v1.7](docs/releases/v1.7.md) / [v1.6](docs/releases/v1.6.md) / [v1.5](docs/releases/v1.5.md)) for the current validation limits.
 
 ## Building from source
 

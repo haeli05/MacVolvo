@@ -84,15 +84,13 @@ class CS2CombatOptimizations(unittest.TestCase):
         self.assertIn(residency_digest, (ROOT / "scripts/build_portable_dxmt.py").read_text())
 
         if (DXMT_SRC / ".git").exists():
-            subprocess.run(
-                ["git", "-C", str(DXMT_SRC), "apply", "--reverse", "--check", str(RESIDENCY_FREEZE_PATCH)],
-                check=True,
-            )
+            source2_opt_patch = ROOT / "patches/dxmt-source2-deferred-and-residency-opt.patch"
+            main_thread_order_patch = ROOT / "patches/dxmt-winemetal-main-thread-order.patch"
             with tempfile.TemporaryDirectory() as tmp:
                 tdir = Path(tmp)
                 subprocess.run(["git", "init", "-q"], cwd=tdir, check=True)
                 touched = set()
-                for p in (RESIDENCY_FREEZE_PATCH, SWAP_PATCH, UNIFIED_PATCH, PATCH):
+                for p in (source2_opt_patch, main_thread_order_patch, RESIDENCY_FREEZE_PATCH, SWAP_PATCH, UNIFIED_PATCH, PATCH):
                     for line in p.read_text().splitlines():
                         if line.startswith("+++ b/"):
                             touched.add(line[6:])
@@ -102,6 +100,8 @@ class CS2CombatOptimizations(unittest.TestCase):
                         dst = tdir / rel
                         dst.parent.mkdir(parents=True, exist_ok=True)
                         shutil.copy2(src, dst)
+                subprocess.run(["git", "apply", "--reverse", str(source2_opt_patch)], cwd=tdir, check=True)
+                subprocess.run(["git", "apply", "--reverse", str(main_thread_order_patch)], cwd=tdir, check=True)
                 subprocess.run(["git", "apply", "--reverse", str(RESIDENCY_FREEZE_PATCH)], cwd=tdir, check=True)
                 subprocess.run(["git", "apply", "--reverse", str(SWAP_PATCH)], cwd=tdir, check=True)
                 subprocess.run(["git", "apply", "--reverse", str(UNIFIED_PATCH)], cwd=tdir, check=True)
@@ -109,6 +109,8 @@ class CS2CombatOptimizations(unittest.TestCase):
                 subprocess.run(["git", "apply", str(UNIFIED_PATCH)], cwd=tdir, check=True)
                 subprocess.run(["git", "apply", str(SWAP_PATCH)], cwd=tdir, check=True)
                 subprocess.run(["git", "apply", str(RESIDENCY_FREEZE_PATCH)], cwd=tdir, check=True)
+                subprocess.run(["git", "apply", str(main_thread_order_patch)], cwd=tdir, check=True)
+                subprocess.run(["git", "apply", str(source2_opt_patch)], cwd=tdir, check=True)
 
     def test_winemac_fullscreen_drag_patch_pinned_and_applies(self):
         text = WINEMAC_DRAG_PATCH.read_text()
@@ -812,8 +814,9 @@ int main() {
             self.assertEqual(entries[151], "&_MTLCommandBuffer_encodeBlitPass")
             self.assertEqual(entries[152], "&_MetalLayer_nextDrawableWithTextureAndSize")
 
-        # Verify zero-atomic SRV buffer pointer check and enlarged L1 PSO caches.
-        self.assertIn("stage.SRVs.at(slot).SRV->buffer_ == raw_buffer", ctx_imm)
+        # Verify zero-atomic SRV buffer pointer check (lifted into d3d11_context_impl.cpp) and enlarged L1 PSO caches.
+        self.assertIn("stage.SRVs.at(slot).SRV->buffer_ == raw_buffer", ctx_impl)
+        self.assertNotIn("stage.SRVs.at(slot).SRV->buffer().ptr() == raw_buffer", ctx_impl)
         self.assertNotIn("stage.SRVs.at(slot).SRV->buffer().ptr() == raw_buffer", ctx_imm)
         self.assertIn("kGraphicsPsoL1Size = 512;", ctx_impl)
         self.assertIn("kComputePsoL1Size = 128;", ctx_impl)

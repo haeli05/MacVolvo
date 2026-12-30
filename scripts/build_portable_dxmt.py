@@ -99,6 +99,13 @@ def build(work,tools,jobs,signing=SIGNING):
     check=subprocess.run(['git','apply','--check',str(main_thread_order)],cwd=source,capture_output=True)
     if check.returncode==0:run('git','apply',main_thread_order,cwd=source)
     else:run('git','apply','--reverse','--check',main_thread_order,cwd=source)
+    # Source 2 (Deadlock + CS2) deferred-context hot-path parity, O(bound) state/clearState
+    # reset, shared-lock L2 PSO cache lookups, and per-encoder useResources coalescing.
+    source2_opt=ROOT/'patches/dxmt-source2-deferred-and-residency-opt.patch'
+    if hashlib.sha256(source2_opt.read_bytes()).hexdigest()!='3169961ba6e2892cc7c3390c9cf4154b685abda9ae5a5b39dedcd31c545fb158':raise ValueError('Source 2 deferred/residency opt patch changed')
+    check=subprocess.run(['git','apply','--check',str(source2_opt)],cwd=source,capture_output=True)
+    if check.returncode==0:run('git','apply',source2_opt,cwd=source)
+    else:run('git','apply','--reverse','--check',source2_opt,cwd=source)
     wrapper=source/'portable_metal.py'
     shutil.copy2(ROOT/'scripts/portable_metal.py',wrapper);wrapper.chmod(0o755)
     env=os.environ.copy();env.pop('DESTDIR',None)
@@ -126,6 +133,7 @@ def build(work,tools,jobs,signing=SIGNING):
         'swap_context_state_patch_sha256':hashlib.sha256(swap_ctx_state.read_bytes()).hexdigest(),
         'residency_freeze_fixes_patch_sha256':hashlib.sha256(residency_freeze.read_bytes()).hexdigest(),
         'winemetal_main_thread_order_patch_sha256':hashlib.sha256(main_thread_order.read_bytes()).hexdigest(),
+        'source2_deferred_residency_opt_patch_sha256':hashlib.sha256(source2_opt.read_bytes()).hexdigest(),
         'nvngx_certificate_sha256':hashlib.sha256((signing/sign_pe.LEAF).read_bytes()).hexdigest(),
         'portable_metal_patch_sha256':hashlib.sha256(portable_patch.read_bytes()).hexdigest(),
         'portable_metal_wrapper_sha256':hashlib.sha256(wrapper.read_bytes()).hexdigest(),
