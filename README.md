@@ -2,10 +2,10 @@
 
 **Counter-Strike 2 and Deadlock on Apple Silicon.**
 
-A Mac launcher built on [Recall](https://github.com/AsherJN/recall).
-Install Steam, choose your game, and play through Wine and DXMT.
+A Mac launcher powered by [Mast](https://github.com/metalsharp/mast) (originally built on [Recall](https://github.com/AsherJN/recall)).
+Install Steam, choose your game, and play through Mast and Mullion.
 
-## [⬇ MacVolvo v1.7.5 · DXMT](https://github.com/haeli05/MacVolvo/releases/download/v1.7.5/MacVolvo-1.7.5.dmg)
+## [⬇ MacVolvo v2.0.0 · Mast](https://github.com/haeli05/MacVolvo/releases/download/v2.0.0/MacVolvo-2.0.0.dmg)
 
 Developer ID signed, Apple notarized and stapled.
 
@@ -14,9 +14,9 @@ Developer ID signed, Apple notarized and stapled.
 [Report a bug](https://github.com/haeli05/MacVolvo/issues) ·
 [Sponsor on GitHub](https://github.com/sponsors/haeli05)
 
-> **v1.7.5.** Adds Source 2 (`deadlock.exe` + `cs2.exe`) DXMT deferred-context hot-path parity (`MarkDynamicBufferDirty`, zero-heap-churn `GenerationPtrMap`, fast `Unmap` / `UpdateSubresource1`), `O(bound)` bitmask command-list and context state resets, native Win32 `SRWLOCK` `dxmt::shared_mutex` L2 PSO cache concurrency, and per-encoder `winemetal.so` `useResources` coalescing — plus everything in `v1.7.4`–`v1.6`.
-> **Roadmap & signing notice:** We are transitioning to **[Mast](https://github.com/metalsharp/mast)** for **v2**. If my Apple Developer account expires in February, we won't be able to sign/notarize packages afterward and will continue shipping updates directly on GitHub Releases.
-> Read the [release notes](docs/releases/v1.7.5.md) before downloading.
+> **v2.0.0.** Transitions MacVolvo to **[Mast](https://github.com/metalsharp/mast) `v1.0.40`** (Rosetta 2 + **Mullion** Direct3D 11-to-Metal 4), lowers the requirement to **macOS 15.0+**, mounts existing `v1.x` MacVolvo Steam libraries with **zero redownload** (or installs Steam cleanly for new users), and includes the `mast-host-own*.app` microphone entitlement fix (`metalsharp/mast#158`).
+> **Signing notice:** If my Apple Developer account expires in February, future releases won't be Apple-signed and will continue shipping directly on GitHub Releases. Legacy Wine + DXMT builds remain available at [v1.7.5](docs/releases/v1.7.5.md).
+> Read the [release notes](docs/releases/v2.0.0.md) before downloading.
 >
 > **Support MacVolvo:** [GitHub Sponsors](https://github.com/sponsors/haeli05) · ETH / EVM tokens: `0xF9E02474ae3A1615Aa64B4Ce6B1e9fdA0196358e`
 
@@ -56,7 +56,7 @@ See [how Recall runs faster](docs/HOW-IT-WORKS.md) for the base engine details.
 | You need | |
 |---|---|
 | Mac | Apple Silicon (M1 or newer). Intel Macs aren't supported. |
-| macOS | macOS Tahoe 26.5 or later |
+| macOS | macOS 15.0 or later (v2.0 Mast) · macOS Tahoe 26.5+ (v1.7.x legacy DXMT) |
 | Memory | 16 GB recommended (8 GB supported via v1.7 low-memory VRAM/PSO tier) |
 | Storage | About 70 GB free per game |
 | Also | A Steam account, an internet connection, and Rosetta (MacVolvo checks for it) |
@@ -84,7 +84,7 @@ an account you're prepared to take that risk with.
   display before changing in-game video settings.
 - **Steam store/profile flicker:** pages may flicker briefly while loading.
 
-See [v1.7.5 release notes](docs/releases/v1.7.5.md) (and [v1.7.4](docs/releases/v1.7.4.md) / [v1.7.3](docs/releases/v1.7.3.md) / [v1.7.2](docs/releases/v1.7.2.md) / [v1.7.1](docs/releases/v1.7.1.md) / [v1.7](docs/releases/v1.7.md) / [v1.6](docs/releases/v1.6.md) / [v1.5](docs/releases/v1.5.md)) for the current validation limits.
+See [v2.0.0 release notes](docs/releases/v2.0.0.md) (and [v1.7.5](docs/releases/v1.7.5.md) / [v1.7.4](docs/releases/v1.7.4.md) / [v1.7.3](docs/releases/v1.7.3.md) / [v1.7.2](docs/releases/v1.7.2.md) / [v1.7.1](docs/releases/v1.7.1.md) / [v1.7](docs/releases/v1.7.md) / [v1.6](docs/releases/v1.6.md) / [v1.5](docs/releases/v1.5.md)) for the current validation limits.
 
 ## Building from source
 
