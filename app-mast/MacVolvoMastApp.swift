@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 
 enum MastGame: String, CaseIterable, Identifiable {
     case cs2 = "730"
@@ -16,10 +17,29 @@ enum MastGame: String, CaseIterable, Identifiable {
     }
 }
 
+struct DetectedSteamGame: Identifiable, Hashable {
+    let appID: String
+    let name: String
+    var id: String { appID }
+}
+
+struct CustomMastGame: Identifiable, Codable, Hashable {
+    let id: UUID
+    let name: String
+    let path: String
+
+    init(id: UUID = UUID(), name: String, path: String) {
+        self.id = id
+        self.name = name
+        self.path = path
+    }
+}
+
 @MainActor
 final class MastLauncherModel: ObservableObject {
     @Published var caps: MastCapabilitiesInfo?
     @Published var prepared: MastPreparedSteam?
+    @Published var customGames: [CustomMastGame] = []
     @Published var isPreparing = false
     @Published var isInstallingSteam = false
     @Published var isRunning = false
@@ -32,6 +52,20 @@ final class MastLauncherModel: ObservableObject {
     @Published var eventLines: [String] = []
 
     private let bridge = MastBridge()
+    private static let customGamesKey = "MacVolvo.CustomMastGames.v1"
+
+    init() {
+        if let data = UserDefaults.standard.data(forKey: Self.customGamesKey),
+           let decoded = try? JSONDecoder().decode([CustomMastGame].self, from: data) {
+            customGames = decoded
+        }
+    }
+
+    private func saveCustomGames() {
+        if let data = try? JSONEncoder().encode(customGames) {
+            UserDefaults.standard.set(data, forKey: Self.customGamesKey)
+        }
+    }
 
     var steamInstalled: Bool {
         prepared?.steamInstalled ?? false
@@ -39,6 +73,15 @@ final class MastLauncherModel: ObservableObject {
 
     var hasSharedLibrary: Bool {
         (prepared?.sharedDrivePath?.isEmpty == false)
+    }
+
+    var otherSteamGames: [DetectedSteamGame] {
+        guard let map = prepared?.detectedAppNames else { return [] }
+        let featured: Set<String> = [MastGame.cs2.rawValue, MastGame.deadlock.rawValue]
+        return map
+            .filter { !featured.contains($0.key) }
+            .map { DetectedSteamGame(appID: $0.key, name: $0.value) }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
     func bootstrap() {
@@ -65,7 +108,7 @@ final class MastLauncherModel: ObservableObject {
                 self.isPreparing = false
                 if let prep {
                     if !prep.steamInstalled {
-                        self.statusLine = "Steam not installed yet — click Install Steam to begin."
+                        self.statusLine = "Steam not installed yet — click Install Steam or add a .exe."
                     } else if let shared = prep.sharedDrivePath, !shared.isEmpty {
                         let count = prep.detectedAppIDs.count
                         self.statusLine = "Ready · Shared v1 library at \(shared) (\(count) apps detected)"
@@ -89,7 +132,8 @@ final class MastLauncherModel: ObservableObject {
         appendLog("Downloading official SteamSetup.exe…")
 
         let url = URL(string: "https://cdn.akamai.steamstatic.com/client/installer/SteamSetup.exe")!
-        Task {
+        Task { [weak self] in
+            guard let self else { return }
             do {
                 let (tmpURL, response) = try await URLSession.shared.download(from: url)
                 if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
@@ -133,33 +177,61 @@ final class MastLauncherModel: ObservableObject {
         }
     }
 
+    func pickAndAddExe(runImmediately: Bool) {
+        let panel = NSOpenPanel()
+        panel.title = runImmediately ? "Run Windows Executable or Installer" : "Add Windows Game (.exe)"
+        panel.prompt = runImmediately ? "Run" : "Add"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        if let exeType = UTType(filenameExtension: "exe") {
+            panel.allowedContentTypes = [exeType]
+        }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let path = url.path
+        let name = url.deletingPathExtension().lastPathComponent
+        if !runImmediately {
+            if !customGames.contains(where: { $0.path == path }) {
+                customGames.append(CustomMastGame(name: name, path: path))
+                saveCustomGames()
+                appendLog("Added custom game: \(name)")
+            }
+        } else {
+            launchExecutable(name: name, path: path)
+        }
+    }
+
+    func removeCustomGame(_ game: CustomMastGame) {
+        customGames.removeAll { $0.id == game.id }
+        saveCustomGames()
+    }
+
     func resyncLibrary() {
         guard let prepared else { bootstrap(); return }
         do {
             try MastBridge.resyncLibraryManifests(forPrepared: prepared)
-            if let shared = prepared.sharedDrivePath {
-                statusLine = "Synced libraryfolders.vdf with MacVolvo Steam (\(shared))"
-            } else {
-                statusLine = "Refreshed Steam container"
-            }
-            appendLog("Synced libraryfolders.vdf.")
+            bootstrap()
+            appendLog("Refreshed Steam library.")
         } catch {
             errorMessage = error.localizedDescription
         }
     }
 
     func launch(game: MastGame?) {
+        launchSteamApp(appID: game?.rawValue, title: game?.title ?? "Steam")
+    }
+
+    func launchSteamApp(appID: String?, title: String) {
         guard let prepared, prepared.steamInstalled else {
             if prepared != nil { installSteam() } else { bootstrap() }
             return
         }
         errorMessage = nil
-        let title = game?.title ?? "Steam"
         appendLog("Launching \(title) via Mast (Mullion, Fast GS: \(fastGS ? "on" : "off"), Mullion Perf: \(fastMullion ? "on" : "off"), HUD: \(metalHUD ? "on" : "off"))…")
         do {
             try bridge.launchPrepared(
                 prepared,
-                appID: game?.rawValue,
+                appID: appID,
                 bridge: "Mullion",
                 metalHUD: metalHUD,
                 fastGS: fastGS,
@@ -177,7 +249,38 @@ final class MastLauncherModel: ObservableObject {
             )
             isRunning = true
             activeTitle = title
-            statusLine = "Running \(title) under Mast \(caps?.version ?? "1.0.40")"
+            statusLine = "Running \(title) under Mast \(caps?.version ?? "1.1.0")"
+        } catch {
+            errorMessage = error.localizedDescription
+            statusLine = "Launch failed"
+        }
+    }
+
+    func launchExecutable(name: String, path: String) {
+        guard !isRunning else { return }
+        errorMessage = nil
+        appendLog("Launching \(name) via Mast (\(URL(fileURLWithPath: path).lastPathComponent))…")
+        do {
+            try bridge.launchExecutable(
+                atPath: path,
+                bridge: "Mullion",
+                metalHUD: metalHUD,
+                fastGS: fastGS,
+                fastMullion: fastMullion,
+                eventHandler: { [weak self] kind, code, detail in
+                    guard let self else { return }
+                    let msg = detail.map { "\(kind) (code \(code)): \($0)" } ?? "\(kind) (code \(code))"
+                    self.appendLog(msg)
+                    if kind == "exit" {
+                        self.isRunning = false
+                        self.activeTitle = nil
+                        self.statusLine = "Exited (code \(code))"
+                    }
+                }
+            )
+            isRunning = true
+            activeTitle = name
+            statusLine = "Running \(name) under Mast \(caps?.version ?? "1.1.0")"
         } catch {
             errorMessage = error.localizedDescription
             statusLine = "Launch failed"
@@ -185,7 +288,7 @@ final class MastLauncherModel: ObservableObject {
     }
 
     func stop() {
-        appendLog("Stopping Mast & Steam processes…")
+        appendLog("Stopping Mast & game processes…")
         let containerPath = prepared?.containerPath
         bridge.terminateRunning()
         DispatchQueue.global(qos: .userInitiated).async {
@@ -276,7 +379,7 @@ struct FullBleedGameRow: View {
                     .foregroundStyle(hovering ? Color(red: 0.06, green: 0.06, blue: 0.08) : game.accent)
             }
             .padding(.horizontal, 28)
-            .padding(.vertical, 24)
+            .padding(.vertical, 18)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(hovering ? game.accent : Color(red: 0.085, green: 0.09, blue: 0.115))
             .contentShape(Rectangle())
@@ -287,6 +390,74 @@ struct FullBleedGameRow: View {
         .onHover { inside in
             withAnimation(.easeOut(duration: 0.14)) { hovering = inside }
         }
+    }
+}
+
+struct CompactGameRow: View {
+    let title: String
+    let subtitle: String
+    let badge: String
+    let disabled: Bool
+    let onLaunch: () -> Void
+    let onRemove: (() -> Void)?
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button(action: onLaunch) {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 8) {
+                            Text(title)
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                            Text(badge)
+                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(Color.white.opacity(0.62))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Color.white.opacity(0.09), in: Capsule())
+                        }
+                        Text(subtitle)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color.white.opacity(0.45))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    Spacer()
+                    Text("PLAY")
+                        .font(.system(size: 12, weight: .bold, design: .monospaced))
+                        .tracking(0.8)
+                        .foregroundStyle(hovering ? Color(red: 0.06, green: 0.06, blue: 0.08) : Color(red: 0.89, green: 0.68, blue: 0.32))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(
+                            hovering ? Color(red: 0.89, green: 0.68, blue: 0.32) : Color(red: 0.89, green: 0.68, blue: 0.32).opacity(0.14),
+                            in: RoundedRectangle(cornerRadius: 6)
+                        )
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(disabled)
+
+            if let onRemove {
+                Button(action: onRemove) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.45))
+                        .padding(6)
+                }
+                .buttonStyle(.plain)
+                .help("Remove from list")
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .background(hovering ? Color.white.opacity(0.08) : Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 9))
+        .opacity(disabled ? 0.45 : 1.0)
+        .onHover { hovering = $0 }
     }
 }
 
@@ -305,7 +476,7 @@ struct ContentView: View {
                 .zIndex(10)
             }
         }
-        .frame(width: 640)
+        .frame(width: 700)
         .background(Color(red: 0.055, green: 0.058, blue: 0.075))
         .preferredColorScheme(.dark)
         .onAppear { model.bootstrap() }
@@ -318,7 +489,7 @@ struct ContentView: View {
                 Text("MacVolvo")
                     .font(MastFonts.display(30, bold: true))
                     .foregroundStyle(.white)
-                Text("v2.0 · MAST")
+                Text("v2.1 · MAST")
                     .font(.system(size: 11, weight: .bold, design: .monospaced))
                     .foregroundStyle(Color(red: 0.06, green: 0.06, blue: 0.08))
                     .padding(.horizontal, 8)
@@ -332,10 +503,10 @@ struct ContentView: View {
                 }
             }
             .padding(.horizontal, 28)
-            .padding(.top, 22)
-            .padding(.bottom, 18)
+            .padding(.top, 20)
+            .padding(.bottom, 16)
 
-            // Full-bleed horizontal game bars (no outer side margins)
+            // Featured Source 2 full-bleed rows
             VStack(spacing: 1) {
                 ForEach(MastGame.allCases) { game in
                     FullBleedGameRow(
@@ -348,6 +519,105 @@ struct ContentView: View {
                 }
             }
             .background(Color.white.opacity(0.08))
+
+            // Other Steam games & custom .exe games
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Other Windows Games")
+                            .font(MastFonts.display(18, bold: true))
+                            .foregroundStyle(.white)
+                        Text("Auto-detected Steam titles plus any standalone Windows game or launcher (.exe)")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color.white.opacity(0.5))
+                    }
+                    Spacer()
+                    Button("+ Add .exe") {
+                        model.pickAndAddExe(runImmediately: false)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.regular)
+                    .disabled(model.isRunning)
+
+                    Button("Run Installer…") {
+                        model.pickAndAddExe(runImmediately: true)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.regular)
+                    .disabled(model.isRunning)
+                }
+
+                Group {
+                    if model.otherSteamGames.isEmpty && model.customGames.isEmpty {
+                        VStack(spacing: 10) {
+                            Spacer()
+                            Image(systemName: "gamecontroller")
+                                .font(.system(size: 28, weight: .light))
+                                .foregroundStyle(Color.white.opacity(0.35))
+                            Text("No other Windows games added yet")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(Color.white.opacity(0.78))
+                            Text("Install any game through Open Steam, or add/run any Windows .exe installer (GOG, Battle.net, Epic, standalone games) directly with Mast 1.1.")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Color.white.opacity(0.48))
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: 460)
+                            HStack(spacing: 10) {
+                                Button("+ Add Windows Game (.exe)") {
+                                    model.pickAndAddExe(runImmediately: false)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(Color(red: 0.89, green: 0.68, blue: 0.32))
+                                .disabled(model.isRunning)
+
+                                Button("Run Installer (.exe)…") {
+                                    model.pickAndAddExe(runImmediately: true)
+                                }
+                                .buttonStyle(.bordered)
+                                .disabled(model.isRunning)
+                            }
+                            .padding(.top, 4)
+                            Spacer()
+                        }
+                        .frame(maxWidth: .infinity)
+                        .frame(minHeight: 240)
+                    } else {
+                        ScrollView {
+                            VStack(spacing: 8) {
+                                ForEach(model.otherSteamGames) { app in
+                                    CompactGameRow(
+                                        title: app.name,
+                                        subtitle: "Steam Library · Mast + Mullion",
+                                        badge: "Steam · \(app.appID)",
+                                        disabled: model.isPreparing || model.isInstallingSteam || model.isRunning || !model.steamInstalled,
+                                        onLaunch: { model.launchSteamApp(appID: app.appID, title: app.name) },
+                                        onRemove: nil
+                                    )
+                                }
+                                ForEach(model.customGames) { custom in
+                                    CompactGameRow(
+                                        title: custom.name,
+                                        subtitle: custom.path,
+                                        badge: "Custom .exe",
+                                        disabled: model.isRunning,
+                                        onLaunch: { model.launchExecutable(name: custom.name, path: custom.path) },
+                                        onRemove: { model.removeCustomGame(custom) }
+                                    )
+                                }
+                            }
+                            .padding(10)
+                        }
+                        .frame(minHeight: 240, maxHeight: 320)
+                    }
+                }
+                .background(Color.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 12))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(Color.white.opacity(0.08), lineWidth: 1)
+                )
+            }
+            .padding(.horizontal, 28)
+            .padding(.top, 18)
 
             // Controls bar
             VStack(alignment: .leading, spacing: 12) {
@@ -396,11 +666,9 @@ struct ContentView: View {
                         .foregroundStyle(Color.white.opacity(0.72))
                         .lineLimit(1)
                     Spacer()
-                    if model.hasSharedLibrary {
-                        Button("Sync Library") { model.resyncLibrary() }
-                            .buttonStyle(.link)
-                            .font(.system(size: 12))
-                    }
+                    Button(model.hasSharedLibrary ? "Sync Library" : "Refresh") { model.resyncLibrary() }
+                        .buttonStyle(.link)
+                        .font(.system(size: 12))
                     Button("Container") { model.openContainerFolder() }
                         .buttonStyle(.link)
                         .font(.system(size: 12))
@@ -433,7 +701,7 @@ struct ContentView: View {
                 }
             }
             .padding(.horizontal, 28)
-            .padding(.vertical, 18)
+            .padding(.vertical, 16)
         }
     }
 }

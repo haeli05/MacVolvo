@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Build MacVolvo.app v2.0 — powered by metalsharp/mast (Rosetta 2 + Mullion).
+"""Build MacVolvo.app v2.1.0 — powered by metalsharp/mast 1.1.0 (Rosetta 2 + Mullion).
 
-Embeds mast.framework (from Mast-1.0.40-x86_64.dmg), links directly against it via
-MastBridge.m + MacVolvoMastApp.swift, mounts existing MacVolvo v1.x Steam libraries
-via mast_container_grant() with zero redownload (or installs Steam cleanly for new
-users), and patches mast-host-own*.app with com.apple.security.device.audio-input so
-in-game voice chat works under Hardened Runtime.
+MacVolvo v2 follows Mast's version after the first decimal (Mast 1.x.y -> MacVolvo 2.x.y).
+Embeds mast.framework (from Mast-1.1.0-x86_64.dmg, which now ships all four mast-host*.app
+helpers signed with com.apple.security.device.audio-input), links directly against it via
+MastBridge.m + MacVolvoMastApp.swift, mounts existing MacVolvo v1.x Steam libraries via
+mast_container_grant() with zero redownload (or installs Steam cleanly for new users), and
+lets players launch any installed Steam game or custom Windows .exe / installer.
 """
 import argparse
 from pathlib import Path
@@ -17,16 +18,12 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 APP_NAME = 'MacVolvo'
 BUNDLE_ID = 'app.macvolvo.launcher'
-APP_VERSION = '2.0.0'
-APP_BUILD = '27'
+# Follows Mast version after the first decimal: Mast 1.1.0 -> MacVolvo 2.1.0.
+APP_VERSION = '2.1.0'
+APP_BUILD = '28'
 ENTITLEMENTS = {
     'com.apple.security.device.audio-input': True,
     'com.apple.security.cs.disable-library-validation': True,
-}
-HELPER_ENTITLEMENTS = {
-    'com.apple.security.cs.allow-jit': True,
-    'com.apple.security.cs.allow-unsigned-executable-memory': True,
-    'com.apple.security.device.audio-input': True,
 }
 MICROPHONE_USAGE = 'Voice chat in Counter-Strike 2 and Deadlock uses your microphone.'
 
@@ -57,7 +54,7 @@ def build(output: Path, mast_framework: Path, identity: str | None = None):
     arch = 'x86_64' if 'x86_64' in archs and 'arm64' not in archs else 'arm64'
     min_macos = '15.0' if arch == 'x86_64' else '27.0'
 
-    # Embed mast.framework preserving symlinks and original signatures.
+    # Embed mast.framework preserving symlinks and upstream notarized signatures intact.
     embedded_fw = frameworks / 'mast.framework'
     run('/usr/bin/ditto', mast_framework, embedded_fw)
 
@@ -130,32 +127,6 @@ def build(output: Path, mast_framework: Path, identity: str | None = None):
         with tempfile.TemporaryDirectory() as folder:
             entitlements = Path(folder) / 'app.entitlements'
             entitlements.write_bytes(plistlib.dumps(ENTITLEMENTS))
-            helper_ent = Path(folder) / 'helper.entitlements'
-            helper_ent.write_bytes(plistlib.dumps(HELPER_ENTITLEMENTS))
-
-            # Fix upstream Mast 1.0.40 missing audio-input entitlement on mast-host-own*.app (#158)
-            # and re-seal mast.framework so deep verification and Apple notarization pass.
-            helpers_dir = embedded_fw / 'Versions/A/Helpers'
-            for helper_name in ('mast-host-own.app', 'mast-host-own-game.app'):
-                helper_app = helpers_dir / helper_name
-                if helper_app.exists():
-                    run(
-                        '/usr/bin/codesign',
-                        '--force',
-                        '--options', 'runtime',
-                        *timestamp,
-                        '--entitlements', str(helper_ent),
-                        '--sign', identity,
-                        str(helper_app),
-                    )
-            run(
-                '/usr/bin/codesign',
-                '--force',
-                '--options', 'runtime',
-                *timestamp,
-                '--sign', identity,
-                str(embedded_fw),
-            )
             run(
                 '/usr/bin/codesign',
                 '--force',
@@ -170,8 +141,8 @@ def build(output: Path, mast_framework: Path, identity: str | None = None):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--output', type=Path, default=ROOT / 'runtime/build/native-app/MacVolvo-2.0.0-b27/MacVolvo.app')
-    p.add_argument('--mast-framework', type=Path, default=ROOT / 'runtime/build/mast-1.0.40-x86_64/mast.framework')
+    p.add_argument('--output', type=Path, default=ROOT / 'runtime/build/native-app/MacVolvo-2.1.0-b28/MacVolvo.app')
+    p.add_argument('--mast-framework', type=Path, default=ROOT / 'runtime/build/mast-1.1.0-x86_64/mast.framework')
     p.add_argument('--identity', default='27C427FEB8320E86B333843F1852151E0F1139D4')
     a = p.parse_args()
     build(a.output.resolve(), a.mast_framework.resolve(), a.identity)

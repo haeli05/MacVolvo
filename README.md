@@ -5,7 +5,7 @@
 A Mac launcher powered by [Mast](https://github.com/metalsharp/mast) (originally built on [Recall](https://github.com/AsherJN/recall)).
 Install Steam, choose your game, and play through Mast and Mullion.
 
-## [⬇ MacVolvo v2.0.0 · Mast](https://github.com/haeli05/MacVolvo/releases/download/v2.0.0/MacVolvo-2.0.0.dmg)
+## [⬇ MacVolvo v2.1.0 · Mast 1.1.0](https://github.com/haeli05/MacVolvo/releases/download/v2.1.0/MacVolvo-2.1.0.dmg)
 
 Developer ID signed, Apple notarized and stapled.
 
@@ -14,9 +14,9 @@ Developer ID signed, Apple notarized and stapled.
 [Report a bug](https://github.com/haeli05/MacVolvo/issues) ·
 [Sponsor on GitHub](https://github.com/sponsors/haeli05)
 
-> **v2.0.0.** Transitions MacVolvo to **[Mast](https://github.com/metalsharp/mast) `v1.0.40`** (Rosetta 2 + **Mullion** Direct3D 11-to-Metal 4), lowers the requirement to **macOS 15.0+**, mounts existing `v1.x` MacVolvo Steam libraries with **zero redownload** (or installs Steam cleanly for new users), and includes the `mast-host-own*.app` microphone entitlement fix (`metalsharp/mast#158`).
+> **v2.1.0.** Tracks **[Mast](https://github.com/metalsharp/mast) `v1.1.0`** (`2.x.y` follows Mast `1.x.y`), bringing upstream fixes for Deadlock audio crackling (`#159`) and microphone access (`#158`), +13–15% CS2 speedups (`#179`), and an **Other Windows Games** section with auto-discovered Steam titles plus **`+ Add .exe`** / **`Run Installer…`** so you can install and play any Windows game Mast supports.
 > **Signing notice:** If my Apple Developer account expires in February, future releases won't be Apple-signed and will continue shipping directly on GitHub Releases. Legacy Wine + DXMT builds remain available at [v1.7.5](docs/releases/v1.7.5.md).
-> Read the [release notes](docs/releases/v2.0.0.md) before downloading.
+> Read the [release notes](docs/releases/v2.1.0.md) before downloading.
 >
 > **Support MacVolvo:** [GitHub Sponsors](https://github.com/sponsors/haeli05) · ETH / EVM tokens: `0xF9E02474ae3A1615Aa64B4Ce6B1e9fdA0196358e`
 
@@ -84,7 +84,7 @@ an account you're prepared to take that risk with.
   display before changing in-game video settings.
 - **Steam store/profile flicker:** pages may flicker briefly while loading.
 
-See [v2.0.0 release notes](docs/releases/v2.0.0.md) (and [v1.7.5](docs/releases/v1.7.5.md) / [v1.7.4](docs/releases/v1.7.4.md) / [v1.7.3](docs/releases/v1.7.3.md) / [v1.7.2](docs/releases/v1.7.2.md) / [v1.7.1](docs/releases/v1.7.1.md) / [v1.7](docs/releases/v1.7.md) / [v1.6](docs/releases/v1.6.md) / [v1.5](docs/releases/v1.5.md)) for the current validation limits.
+See [v2.1.0 release notes](docs/releases/v2.1.0.md) (and [v2.0.0](docs/releases/v2.0.0.md) / [v1.7.5](docs/releases/v1.7.5.md) / [v1.7.4](docs/releases/v1.7.4.md) / [v1.7.3](docs/releases/v1.7.3.md) / [v1.7.2](docs/releases/v1.7.2.md) / [v1.7.1](docs/releases/v1.7.1.md) / [v1.7](docs/releases/v1.7.md) / [v1.6](docs/releases/v1.6.md) / [v1.5](docs/releases/v1.5.md)) for the current validation limits.
 
 ## Building from source
 

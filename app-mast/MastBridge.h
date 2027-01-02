@@ -17,6 +17,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy, nullable) NSString *macVolvoSteamPath;
 @property (nonatomic, assign) BOOL steamInstalled;
 @property (nonatomic, copy) NSArray<NSNumber *> *detectedAppIDs;
+@property (nonatomic, copy) NSDictionary<NSString *, NSString *> *detectedAppNames;
 @end
 
 typedef void (^MastEventHandler)(NSString *kind, int32_t exitCode, NSString * _Nullable detail);
@@ -30,6 +31,14 @@ typedef void (^MastEventHandler)(NSString *kind, int32_t exitCode, NSString * _N
 - (BOOL)launchSteamInstallerAtPath:(NSString *)installerPath
                       eventHandler:(nullable MastEventHandler)eventHandler
                              error:(NSError * _Nullable * _Nullable)error;
+
+- (BOOL)launchExecutableAtPath:(NSString *)exePath
+                        bridge:(nullable NSString *)bridge
+                      metalHUD:(BOOL)metalHUD
+                        fastGS:(BOOL)fastGS
+                   fastMullion:(BOOL)fastMullion
+                  eventHandler:(nullable MastEventHandler)eventHandler
+                         error:(NSError * _Nullable * _Nullable)error;
 
 - (BOOL)launchPrepared:(MastPreparedSteam *)prepared
                  appID:(nullable NSString *)appID

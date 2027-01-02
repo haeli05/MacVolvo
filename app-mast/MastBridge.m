@@ -22,12 +22,13 @@ static NSString *macVolvoMastRoot(void) {
     return [appSupport stringByAppendingPathComponent:@"MacVolvo Mast"];
 }
 
-static NSDictionary<NSString *, NSString *> *scanMacVolvoAppManifests(NSString *steamDir) {
+static NSDictionary<NSString *, NSString *> *scanMacVolvoAppManifests(NSString *steamDir, NSMutableDictionary<NSString *, NSString *> * _Nullable outNames) {
     NSFileManager *fm = NSFileManager.defaultManager;
     NSString *steamapps = [steamDir stringByAppendingPathComponent:@"steamapps"];
     NSArray<NSString *> *items = [fm contentsOfDirectoryAtPath:steamapps error:nil];
     NSMutableDictionary<NSString *, NSString *> *apps = [NSMutableDictionary dictionary];
     NSRegularExpression *sizeRe = [NSRegularExpression regularExpressionWithPattern:@"\"SizeOnDisk\"\\s+\"([0-9]+)\"" options:0 error:nil];
+    NSRegularExpression *nameRe = [NSRegularExpression regularExpressionWithPattern:@"\"name\"\\s+\"([^\"]+)\"" options:0 error:nil];
 
     for (NSString *name in items) {
         if (![name hasPrefix:@"appmanifest_"] || ![name hasSuffix:@".acf"]) continue;
@@ -40,6 +41,13 @@ static NSDictionary<NSString *, NSString *> *scanMacVolvoAppManifests(NSString *
             NSTextCheckingResult *m = [sizeRe firstMatchInString:text options:0 range:NSMakeRange(0, text.length)];
             if (m && m.numberOfRanges > 1) {
                 sizeStr = [text substringWithRange:[m rangeAtIndex:1]];
+            }
+            if (outNames && ![inner isEqualToString:@"228980"]) {
+                NSTextCheckingResult *nm = [nameRe firstMatchInString:text options:0 range:NSMakeRange(0, text.length)];
+                if (nm && nm.numberOfRanges > 1) {
+                    NSString *title = [text substringWithRange:[nm rangeAtIndex:1]];
+                    if (title.length) outNames[inner] = title;
+                }
             }
         }
         apps[inner] = sizeStr;
@@ -272,6 +280,7 @@ static void mastBridgeEventCB(mast_process *process, const mast_event *event, vo
         fresh.macVolvoSteamPath = nil;
         fresh.steamInstalled = NO;
         fresh.detectedAppIDs = @[];
+        fresh.detectedAppNames = @{};
         return fresh;
     }
 
@@ -344,11 +353,12 @@ static void mastBridgeEventCB(mast_process *process, const mast_event *event, vo
 
     BOOL steamInstalled = [fm fileExistsAtPath:mastSteamExe];
     NSMutableDictionary<NSString *, NSString *> *apps = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSString *, NSString *> *appNames = [NSMutableDictionary dictionary];
     if (steamInstalled) {
-        [apps addEntriesFromDictionary:scanMacVolvoAppManifests(mastSteamDir)];
+        [apps addEntriesFromDictionary:scanMacVolvoAppManifests(mastSteamDir, appNames)];
     }
     if (hasLegacyMacVolvoSteam && sharedDrive.length) {
-        NSDictionary<NSString *, NSString *> *sharedApps = scanMacVolvoAppManifests(srcSteam);
+        NSDictionary<NSString *, NSString *> *sharedApps = scanMacVolvoAppManifests(srcSteam, appNames);
         [apps addEntriesFromDictionary:sharedApps];
         if (steamInstalled && !writeSharedLibraryFoldersVDF(mastSteamDir, sharedDrive, sharedApps, error)) {
             return nil;
@@ -369,6 +379,7 @@ static void mastBridgeEventCB(mast_process *process, const mast_event *event, vo
     result.macVolvoSteamPath = hasLegacyMacVolvoSteam ? srcSteam : nil;
     result.steamInstalled = steamInstalled;
     result.detectedAppIDs = appIDs;
+    result.detectedAppNames = appNames;
     return result;
 }
 
@@ -376,7 +387,7 @@ static void mastBridgeEventCB(mast_process *process, const mast_event *event, vo
     if (!prepared.macVolvoSteamPath.length || !prepared.sharedDrivePath.length) {
         return YES;
     }
-    NSDictionary<NSString *, NSString *> *apps = scanMacVolvoAppManifests(prepared.macVolvoSteamPath);
+    NSDictionary<NSString *, NSString *> *apps = scanMacVolvoAppManifests(prepared.macVolvoSteamPath, nil);
     NSString *mastSteamDir = [prepared.steamExePath stringByDeletingLastPathComponent];
     return writeSharedLibraryFoldersVDF(mastSteamDir, prepared.sharedDrivePath, apps, error);
 }
@@ -453,37 +464,10 @@ static void mastBridgeEventCB(mast_process *process, const mast_event *event, vo
     }
 }
 
-- (BOOL)launchPrepared:(MastPreparedSteam *)prepared
-                 appID:(nullable NSString *)appID
-                bridge:(nullable NSString *)bridge
-              metalHUD:(BOOL)metalHUD
-                fastGS:(BOOL)fastGS
-           fastMullion:(BOOL)fastMullion
-          eventHandler:(nullable MastEventHandler)eventHandler
-                 error:(NSError **)error {
-    if (_process) {
-        if (error) *error = mastError(2, @"A Mast session is already running.");
-        return NO;
-    }
-
-    mast_container *container = NULL;
-    mast_status st = mast_container_open(prepared.containerID.UTF8String, &container);
-    if (st != MAST_OK || !container) {
-        if (error) {
-            *error = mastError(st, [NSString stringWithFormat:@"mast_container_open failed: %s", mast_strerror(st)]);
-        }
-        return NO;
-    }
-
-    NSMutableArray<NSString *> *args = [NSMutableArray array];
-    if (appID.length) {
-        [args addObject:@"-applaunch"];
-        [args addObject:appID];
-    }
-
-    // mast_options.env only populates the Windows guest environment. Mast's host runtime,
-    // Mullion (libmullion.dylib), and Apple's Metal Performance HUD read macOS getenv(),
-    // so apply all host-side flags with setenv()/unsetenv() before mast_launch().
+- (NSArray<NSString *> *)applyEnvironmentForBridge:(nullable NSString *)bridge
+                                          metalHUD:(BOOL)metalHUD
+                                            fastGS:(BOOL)fastGS
+                                       fastMullion:(BOOL)fastMullion {
     static NSArray<NSString *> *managedHostVars = nil;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
@@ -538,6 +522,103 @@ static void mastBridgeEventCB(mast_process *process, const mast_event *event, vo
         setenv(k.UTF8String, v.UTF8String, 1);
         [envList addObject:[NSString stringWithFormat:@"%@=%@", k, v]];
     }
+    return envList;
+}
+
+- (BOOL)launchExecutableAtPath:(NSString *)exePath
+                        bridge:(nullable NSString *)bridge
+                      metalHUD:(BOOL)metalHUD
+                        fastGS:(BOOL)fastGS
+                   fastMullion:(BOOL)fastMullion
+                  eventHandler:(nullable MastEventHandler)eventHandler
+                         error:(NSError **)error {
+    if (_process) {
+        if (error) *error = mastError(2, @"A Mast session is already running.");
+        return NO;
+    }
+    if (![NSFileManager.defaultManager fileExistsAtPath:exePath]) {
+        if (error) *error = mastError(4, [NSString stringWithFormat:@"Executable not found: %@", exePath]);
+        return NO;
+    }
+
+    mast_container *container = NULL;
+    mast_status st = mast_folder_container(exePath.fileSystemRepresentation, &container);
+    if (st != MAST_OK || !container) {
+        st = mast_container_for(exePath.fileSystemRepresentation, &container);
+    }
+    if (st != MAST_OK || !container) {
+        if (error) {
+            *error = mastError(st, [NSString stringWithFormat:@"mast_container_for failed: %s", mast_strerror(st)]);
+        }
+        return NO;
+    }
+    const char *cpath = mast_container_path(container);
+    NSString *containerPath = cpath ? [NSString stringWithUTF8String:cpath] : @"";
+
+    NSArray<NSString *> *envList = [self applyEnvironmentForBridge:bridge metalHUD:metalHUD fastGS:fastGS fastMullion:fastMullion];
+    const char **envp = calloc(envList.count + 1, sizeof(const char *));
+    for (NSUInteger i = 0; i < envList.count; i++) envp[i] = envList[i].UTF8String;
+    envp[envList.count] = NULL;
+
+    self.eventHandler = eventHandler;
+    mast_options opts = {0};
+    opts.struct_size = sizeof(opts);
+    opts.container = container;
+    opts.env = envList.count ? envp : NULL;
+    opts.stdio = MAST_STDIO_NULL;
+    opts.window_host.kind = MAST_WINDOWS_OWN;
+    opts.on_event = mastBridgeEventCB;
+    opts.ctx = (__bridge void *)self;
+
+    mast_process *proc = NULL;
+    st = mast_launch(exePath.fileSystemRepresentation, NULL, &opts, &proc);
+    free(envp);
+
+    if (st != MAST_OK || !proc) {
+        mast_container_free(container);
+        self.eventHandler = nil;
+        if (error) {
+            *error = mastError(st, [NSString stringWithFormat:@"mast_launch failed: %s", mast_strerror(st)]);
+        }
+        return NO;
+    }
+
+    _container = container;
+    _process = proc;
+    self.activeContainerPath = containerPath;
+    self.isRunning = YES;
+    return YES;
+}
+
+- (BOOL)launchPrepared:(MastPreparedSteam *)prepared
+                 appID:(nullable NSString *)appID
+                bridge:(nullable NSString *)bridge
+              metalHUD:(BOOL)metalHUD
+                fastGS:(BOOL)fastGS
+           fastMullion:(BOOL)fastMullion
+          eventHandler:(nullable MastEventHandler)eventHandler
+                 error:(NSError **)error {
+    if (_process) {
+        if (error) *error = mastError(2, @"A Mast session is already running.");
+        return NO;
+    }
+
+    mast_container *container = NULL;
+    mast_status st = mast_container_open(prepared.containerID.UTF8String, &container);
+    if (st != MAST_OK || !container) {
+        if (error) {
+            *error = mastError(st, [NSString stringWithFormat:@"mast_container_open failed: %s", mast_strerror(st)]);
+        }
+        return NO;
+    }
+
+    NSMutableArray<NSString *> *args = [NSMutableArray array];
+    if (appID.length) {
+        [args addObject:@"-applaunch"];
+        [args addObject:appID];
+    }
+
+    NSArray<NSString *> *envList = [self applyEnvironmentForBridge:bridge metalHUD:metalHUD fastGS:fastGS fastMullion:fastMullion];
 
     const char **argv = calloc(args.count + 1, sizeof(const char *));
     for (NSUInteger i = 0; i < args.count; i++) argv[i] = args[i].UTF8String;
